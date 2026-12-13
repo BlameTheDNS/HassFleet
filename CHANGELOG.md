@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- Restart: ⋮ › Restart… and Restart… on the instance page open a window with Restart Home Assistant, Restart in safe mode and Reboot the machine (only on Home Assistant OS and Supervised), followed by a confirmation. Needs update rights.
+- Home Assistant's `homeassistant.restart` checks the configuration itself and refuses when it is not valid; before `hassio.host_reboot` HassFleet runs the configuration check (`/api/config/core/check_config`) and refuses too. The reason is shown.
+- While an instance restarts it shows Restarting (with a bar on its page), offline notifications wait, and HassFleet checks every few seconds until Home Assistant answers again. Activity records "back after N seconds", or an error (with an offline notification) when it is not back within 5 minutes (10 for a reboot).
+- Restart several instances: the restart button at the top of Fleet, pick the kind and the instances. They restart one at a time; the next starts when the one before is back, and a failure stops the rest.
+- New connector request `restart` (core, safe_mode or host). Needs connector 0.8.0.
+
 ## 0.7.3
 
 - Check now refreshes the update entities only. On HA OS and Supervised, Home Assistant then reloads the app store itself (the hassio app coordinator does so on every non-scheduled refresh). The WebSocket `supervisor/api` `/store/reload` call is gone: since August 2026 the Supervisor refuses `supervisor/` and `hassio/` commands that an app sends through its Home Assistant proxy, which is where `unauthorized` came from on connector-app instances. It was never about administrator rights.

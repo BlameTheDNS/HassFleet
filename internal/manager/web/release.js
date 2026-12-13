@@ -2,6 +2,16 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.8.0",
+    notes: [
+      "Restart from HassFleet: Restart… in the ⋮ menu and on the instance page restarts Home Assistant, restarts it in safe mode, or reboots the machine (Home Assistant OS and Supervised).",
+      "Home Assistant checks its configuration first and does not restart when it is not valid; HassFleet shows why.",
+      "While it restarts you see Restarting, and Activity tells you when it is back and how long it took, or that it did not come back.",
+      "Restart several instances from the restart button at the top of Fleet. HassFleet does them one at a time and stops if one does not come back.",
+      "Update the connectors to 0.8.0 to restart instances that use a connector.",
+    ],
+  },
+  {
     version: "0.7.3",
     notes: [
       "Check now no longer says the app store was not reloaded. Home Assistant reloads it by itself when HassFleet refreshes the updates, for every connector type and without an administrator. The old way is blocked by the Supervisor since August 2026.",

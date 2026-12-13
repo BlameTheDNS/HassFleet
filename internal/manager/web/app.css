@@ -353,3 +353,18 @@ button.li.click:focus-visible { outline: 2px solid var(--primary); outline-offse
 .dialog .da { flex-wrap: wrap; }
 /* Updates Home Assistant cannot install */
 .sechead { padding: 14px 16px 0; font-size: 14px; font-weight: 500; color: var(--text2); border-top: 1px solid var(--divider); }
+
+/* restart */
+.dialog .db.flush { padding: 0 0 12px; }
+.dialog .opts button.li { width: 100%; text-align: left; background: none; border: 0; font: inherit; }
+.dialog .opts button.li:hover { background: var(--primary-tint); }
+.dialog .opts .sechead { border-top: 1px solid var(--divider); }
+.dialog .picks { display: flex; flex-direction: column; border-top: 1px solid var(--divider); margin: 0 -24px; }
+.dialog .picks .li { min-height: 52px; padding: 6px 24px; cursor: pointer; }
+.state-bar { display: flex; gap: 14px; align-items: center; padding: 14px 18px; margin-bottom: 12px; border-radius: var(--radius-card); background: var(--primary-tint); }
+.state-bar > svg { color: var(--primary); animation: spin 2s linear infinite; }
+.state-bar .t1 { font-weight: 500; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .state-bar > svg { animation: none; } }
+.dialog .opts .li { padding: 8px 24px; }
+.dialog .opts .sechead { padding: 14px 24px 4px; }

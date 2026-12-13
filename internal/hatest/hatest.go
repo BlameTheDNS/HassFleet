@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -27,6 +28,50 @@ type Fake struct {
 	notified  []map[string]any
 	checks    []string
 	skipped   map[string]bool
+	restarts  []string
+	downUntil time.Time
+	downtime  time.Duration
+	badConfig bool
+}
+
+// SetDowntime sets how long the fake is unreachable after a restart.
+func (s *Fake) SetDowntime(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.downtime = d
+}
+
+// SetBadConfig makes the configuration check fail, so restarts are refused.
+func (s *Fake) SetBadConfig(bad bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.badConfig = bad
+}
+
+func (s *Fake) isBadConfig() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.badConfig
+}
+
+// Restarts returns the restarts asked so far: "core", "safe_mode", "host".
+func (s *Fake) Restarts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.restarts...)
+}
+
+func (s *Fake) restart(kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.restarts = append(s.restarts, kind)
+	s.downUntil = time.Now().Add(s.downtime)
+}
+
+func (s *Fake) down() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Now().Before(s.downUntil)
 }
 
 // Skipped returns whether update.skip was called for the entity.
@@ -100,10 +145,14 @@ func New(t *testing.T) *Server {
 
 // NewFake returns the fake as a plain handler, e.g. for a dev server.
 func NewFake() *Fake {
-	s := &Fake{skipped: map[string]bool{}}
+	s := &Fake{skipped: map[string]bool{}, downtime: 10 * time.Second}
 	mux := http.NewServeMux()
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			if s.down() {
+				http.Error(w, "502: Bad Gateway", http.StatusBadGateway)
+				return
+			}
 			if a := r.Header.Get("Authorization"); a != "Bearer "+Token && a != "Bearer "+UserToken {
 				http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
 				return
@@ -142,6 +191,35 @@ func NewFake() *Fake {
 		s.mu.Unlock()
 		_, _ = w.Write([]byte("[]"))
 	}))
+	mux.HandleFunc("POST /api/config/core/check_config", auth(func(w http.ResponseWriter, r *http.Request) {
+		if s.isBadConfig() {
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": "invalid", "errors": "Integration error: foo - Integration 'foo' not found."})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": "valid", "errors": nil})
+	}))
+	restart := func(kind string) http.HandlerFunc {
+		return auth(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+Token {
+				http.Error(w, "401: Unauthorized", http.StatusUnauthorized)
+				return
+			}
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if kind == "core" && body["safe_mode"] == true {
+				kind = "safe_mode"
+			}
+			if s.isBadConfig() && kind != "host" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": "The system cannot restart because the configuration is not valid: Integration error: foo"})
+				return
+			}
+			s.restart(kind)
+			_, _ = w.Write([]byte("[]"))
+		})
+	}
+	mux.HandleFunc("POST /api/services/homeassistant/restart", restart("core"))
+	mux.HandleFunc("POST /api/services/hassio/host_reboot", restart("host"))
 	mux.HandleFunc("POST /api/services/update/skip", auth(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			EntityID []string `json:"entity_id"`

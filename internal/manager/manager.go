@@ -58,6 +58,13 @@ type live struct {
 
 	// When HassFleet last asked it to reload the app store by itself.
 	autoChecked time.Time
+
+	// A restart: which kind, when it was asked (zero when none runs), whether
+	// the instance was seen down since, and whether it waits for its turn.
+	restartKind    string
+	restartAt      time.Time
+	restartSawDown bool
+	restartQueued  bool
 }
 
 const updateGrace = 15 * time.Second

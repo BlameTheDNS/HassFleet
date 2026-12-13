@@ -120,6 +120,8 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/instances/{id}", m.guard(m.apiRenameInstance))
 	mux.HandleFunc("POST /api/instances/{id}/skip", m.guard(m.apiSkip))
 	mux.HandleFunc("PUT /api/instances/{id}/token", m.guard(m.apiInstanceToken))
+	mux.HandleFunc("POST /api/instances/{id}/restart", m.guard(m.apiRestart))
+	mux.HandleFunc("POST /api/restart", m.guard(m.apiRestartMany))
 	mux.HandleFunc("DELETE /api/instances/{id}", m.guard(m.apiDeleteInstance))
 	mux.HandleFunc("POST /api/instances/{id}/key", m.guard(m.apiNewKey))
 	mux.HandleFunc("POST /api/instances/{id}/refresh", m.guard(m.apiRefresh))
@@ -362,24 +364,25 @@ func (m *Manager) apiEvents(w http.ResponseWriter, r *http.Request) {
 // ---- instances ----------------------------------------------------------
 
 type instanceView struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	Mode             string     `json:"mode"`
-	Enrolled         bool       `json:"enrolled"`
-	URL              string     `json:"url,omitempty"`
-	OpenURL          string     `json:"open_url,omitempty"`
-	Online           bool       `json:"online"`
-	Since            *time.Time `json:"since,omitempty"`
-	LastOK           *time.Time `json:"last_ok,omitempty"`
-	LastError        string     `json:"last_error,omitempty"`
-	Updating         bool       `json:"updating"`
-	ConnectorVersion string     `json:"connector_version,omitempty"`
-	Hostname         string     `json:"hostname,omitempty"`
-	Remote           string     `json:"remote,omitempty"`
-	Status           *ha.Status `json:"status,omitempty"`
-	BackupOverdue    bool       `json:"backup_overdue"`
-	Group            string     `json:"group,omitempty"`
-	Access           string     `json:"access"` // the caller's level: view, update, manage
+	ID               string       `json:"id"`
+	Name             string       `json:"name"`
+	Mode             string       `json:"mode"`
+	Enrolled         bool         `json:"enrolled"`
+	URL              string       `json:"url,omitempty"`
+	OpenURL          string       `json:"open_url,omitempty"`
+	Online           bool         `json:"online"`
+	Since            *time.Time   `json:"since,omitempty"`
+	LastOK           *time.Time   `json:"last_ok,omitempty"`
+	LastError        string       `json:"last_error,omitempty"`
+	Updating         bool         `json:"updating"`
+	Restarting       *restartView `json:"restarting,omitempty"`
+	ConnectorVersion string       `json:"connector_version,omitempty"`
+	Hostname         string       `json:"hostname,omitempty"`
+	Remote           string       `json:"remote,omitempty"`
+	Status           *ha.Status   `json:"status,omitempty"`
+	BackupOverdue    bool         `json:"backup_overdue"`
+	Group            string       `json:"group,omitempty"`
+	Access           string       `json:"access"` // the caller's level: view, update, manage
 }
 
 func (m *Manager) view(in Instance, backupDays, level int) instanceView {
@@ -405,6 +408,9 @@ func (m *Manager) view(in Instance, backupDays, level int) instanceView {
 	}
 	v.LastError, v.Status = l.lastError, l.status
 	v.Updating = !l.updating.IsZero()
+	if !l.restartAt.IsZero() || l.restartQueued {
+		v.Restarting = &restartView{Kind: l.restartKind, Since: l.restartAt, Queued: l.restartQueued}
+	}
 	v.ConnectorVersion, v.Hostname, v.Remote = l.connectorVersion, l.hostname, l.remote
 	if s := l.status; s != nil && s.Backup.Available {
 		v.BackupOverdue = s.Backup.LastBackup == nil || time.Since(*s.Backup.LastBackup) > time.Duration(backupDays)*24*time.Hour

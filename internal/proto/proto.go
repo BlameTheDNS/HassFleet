@@ -35,6 +35,9 @@ const (
 	OpCheckUpdates = "check_updates"
 	// Since connector 0.7.0: skip the current version of updates.
 	OpSkip = "skip"
+	// Since connector 0.8.0: restart Home Assistant (also in safe mode) or
+	// reboot the machine; Request.Restart says which.
+	OpRestart = "restart"
 )
 
 // Hello is the first message a connector sends after the TLS handshake.
@@ -67,6 +70,7 @@ type Request struct {
 	Service   string   `json:"service,omitempty"` // OpNotify: notify service name
 	Title     string   `json:"title,omitempty"`
 	Message   string   `json:"message,omitempty"`
+	Restart   string   `json:"restart,omitempty"` // OpRestart: core, safe_mode or host
 }
 
 // Response answers one Request.

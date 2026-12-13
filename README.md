@@ -101,12 +101,11 @@ closely are sent as one message.
 ## Security
 
 - The connector answers only a fixed list of requests: read status, install
-  the updates you selected, look for new versions (reload the app store,
-  refresh update entities), skip an update's current version, and send a
-  message with a `notify` service. It
-  cannot control devices, change configuration
-  or call other services, so even a compromised manager cannot take over an
-  instance.
+  the updates you selected, look for new versions (refresh update entities),
+  skip an update's current version, restart Home Assistant (also in safe
+  mode) or reboot the machine, and send a message with a `notify` service.
+  It cannot control devices, change configuration or call other services,
+  so even a compromised manager cannot take over an instance.
 - Connectors pin the manager's self-signed certificate (its fingerprint is
   part of the connection key). A connection key works once and expires after
   7 days; the connector then uses its own token, which you can revoke by

@@ -356,6 +356,10 @@ func (m *Manager) checkOffline(now time.Time) {
 			online = !l.lastOK.IsZero() && l.lastError == ""
 		}
 		switch {
+		case !l.restartAt.IsZero():
+			// Restarting: being away for a while is expected, and
+			// waitRestart reports when it does not come back.
+			l.offlineSince = time.Time{}
 		case online:
 			if l.offlineNotified {
 				events = append(events, Event{Level: "info", Kind: kindOffline, Instance: in.name, InstID: in.id,

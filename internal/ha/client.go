@@ -704,6 +704,77 @@ func (c *Client) wsDetails(ctx context.Context, st *Status) error {
 	return nil
 }
 
+// What Restart can do.
+const (
+	RestartCore     = "core"      // restart Home Assistant
+	RestartSafeMode = "safe_mode" // restart without custom integrations
+	RestartHost     = "host"      // reboot the machine (HA OS and Supervised)
+)
+
+// ValidRestart tells whether kind is one of the Restart kinds.
+func ValidRestart(kind string) bool {
+	return kind == RestartCore || kind == RestartSafeMode || kind == RestartHost
+}
+
+// Restart restarts Home Assistant or reboots the machine. Home Assistant
+// checks its configuration before a restart and refuses when it is not
+// valid; before a reboot HassFleet asks for that check itself. When Home
+// Assistant goes down while answering, the restart is under way.
+func (c *Client) Restart(ctx context.Context, kind string) error {
+	var path string
+	body := map[string]any{}
+	switch kind {
+	case RestartCore:
+		path = "/api/services/homeassistant/restart"
+	case RestartSafeMode:
+		path, body["safe_mode"] = "/api/services/homeassistant/restart", true
+	case RestartHost:
+		var res struct {
+			Result string  `json:"result"`
+			Errors *string `json:"errors"`
+		}
+		if err := c.do(ctx, c.http, "POST", c.BaseURL+"/api/config/core/check_config", nil, &res); err != nil {
+			return fmt.Errorf("check the configuration: %v", err)
+		}
+		if res.Result != "valid" {
+			msg := "no details"
+			if res.Errors != nil {
+				msg = clip(*res.Errors, 1000)
+			}
+			return fmt.Errorf("the configuration is not valid, so the machine was not rebooted: %s", msg)
+		}
+		path = "/api/services/hassio/host_reboot"
+	default:
+		return errors.New("unknown kind of restart")
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+path, jsonBody(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil // the connection dropped: Home Assistant is going down
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable {
+		return nil
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var msg struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &msg) != nil || msg.Message == "" {
+		msg.Message = strings.TrimSpace(string(raw))
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errors.New("Home Assistant only lets an administrator restart it")
+	}
+	return fmt.Errorf("Home Assistant refused: %s", clip(msg.Message, 1000))
+}
+
 // Skip hides the current version of the given updates until a newer one
 // comes out, like "Skip" in Home Assistant.
 func (c *Client) Skip(ctx context.Context, entityIDs []string) error {

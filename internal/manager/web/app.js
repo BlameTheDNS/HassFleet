@@ -6,6 +6,9 @@ const ADD_REPO_LINK = "https://my.home-assistant.io/redirect/supervisor_add_addo
 
 // Material Design Icons (the set Home Assistant uses).
 const P = {
+  restart: "M12,4C14.1,4 16.1,4.8 17.6,6.3C20.7,9.4 20.7,14.5 17.6,17.6C15.8,19.5 13.3,20.2 10.9,19.9L11.4,17.9C13.1,18.1 14.9,17.5 16.2,16.2C18.5,13.9 18.5,10.1 16.2,7.7C15.1,6.6 13.5,6 12,6V10.6L7,5.6L12,0.6V4M6.3,17.6C3.7,15 3.3,11 5.1,7.9L6.6,9.4C5.5,11.6 5.9,14.4 7.8,16.2C8.3,16.7 8.9,17.1 9.6,17.4L9,19.4C8,19 7.1,18.4 6.3,17.6Z",
+  autorenew: "M12,6V9L16,5L12,1V4A8,8 0 0,0 4,12C4,13.57 4.46,15.03 5.24,16.26L6.7,14.8C6.25,13.97 6,13 6,12A6,6 0 0,1 12,6M18.76,7.74L17.3,9.2C17.74,10.04 18,11 18,12A6,6 0 0,1 12,18V15L8,19L12,23V20A8,8 0 0,0 20,12C20,10.43 19.54,8.97 18.76,7.74Z",
+  lifebuoy: "M19.79,15.41C20.74,13.24 20.74,10.75 19.79,8.59L17.05,9.83C17.65,11.21 17.65,12.78 17.06,14.17L19.79,15.41M15.42,4.21C13.25,3.26 10.76,3.26 8.59,4.21L9.83,6.94C11.22,6.35 12.79,6.35 14.18,6.95L15.42,4.21M4.21,8.58C3.26,10.76 3.26,13.24 4.21,15.42L6.95,14.17C6.35,12.79 6.35,11.21 6.95,9.82L4.21,8.58M8.59,19.79C10.76,20.74 13.25,20.74 15.42,19.78L14.18,17.05C12.8,17.65 11.22,17.65 9.84,17.06L8.59,19.79M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M12,8A4,4 0 0,0 8,12A4,4 0 0,0 12,16A4,4 0 0,0 16,12A4,4 0 0,0 12,8Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
   fleet: "M13,19H14A1,1 0 0,1 15,20H22V22H15A1,1 0 0,1 14,23H10A1,1 0 0,1 9,22H2V20H9A1,1 0 0,1 10,19H11V17H4A1,1 0 0,1 3,16V12A1,1 0 0,1 4,11H20A1,1 0 0,1 21,12V16A1,1 0 0,1 20,17H13V19M4,3H20A1,1 0 0,1 21,4V8A1,1 0 0,1 20,9H4A1,1 0 0,1 3,8V4A1,1 0 0,1 4,3M9,7H10V5H9V7M9,15H10V13H9V15M5,5V7H7V5H5M5,13V15H7V13H5Z",
   update: "M21,10.12H14.22L16.96,7.3C14.23,4.6 9.81,4.5 7.08,7.2C4.35,9.91 4.35,14.28 7.08,17C9.81,19.7 14.23,19.7 16.96,17C18.32,15.65 19,14.08 19,12.1H21C21,14.08 20.12,16.65 18.36,18.39C14.85,21.87 9.15,21.87 5.64,18.39C2.14,14.92 2.11,9.28 5.62,5.81C9.13,2.34 14.76,2.34 18.27,5.81L21,3V10.12M12.5,8V12.25L16,14.33L15.28,15.54L11,13V8H12.5Z",
@@ -218,6 +221,84 @@ async function tokenDialog(i) {
       closeDialog(); toast("Token saved. HassFleet now connects with it."); refreshAll();
     } catch (err) { toast(err.message); b.disabled = false; b.textContent = "Save"; }
   });
+}
+
+// ---- restart ------------------------------------------------------------------------
+
+const RESTART = {
+  core: { icon: "restart", title: "Restart Home Assistant", text: "Checks the configuration first. Automations stop for about a minute.", ok: "Restart",
+    confirm: "Home Assistant checks its configuration and restarts. Automations stop for about a minute. HassFleet waits until it is back and tells you." },
+  safe_mode: { icon: "lifebuoy", title: "Restart in safe mode", text: "Without custom integrations and themes, to find out what breaks.", ok: "Restart in safe mode",
+    confirm: "Home Assistant restarts without custom integrations, custom cards and themes. Restart it normally afterwards to get them back." },
+  host: { icon: "autorenew", title: "Reboot the machine", text: "Restarts the whole device with all apps. A few minutes.", ok: "Reboot",
+    confirm: "The whole machine restarts, with Home Assistant and all apps. HassFleet checks the configuration first, waits until it is back and tells you." },
+};
+const RESTARTING = { core: "Restarting Home Assistant", safe_mode: "Restarting in safe mode", host: "Rebooting the machine" };
+const canReboot = (i) => i.status && ["Home Assistant OS", "Supervised"].includes(i.status.install_type);
+const canRestartNow = (i) => can(i, "update") && i.online && i.status && !i.restarting && !i.updating;
+
+// restartDialog asks what to restart. With one instance it restarts that
+// one; with more it asks which, and restarts them one after another.
+function restartDialog(list) {
+  const one = list.length === 1;
+  const kinds = ["core", "safe_mode"].concat(list.some(canReboot) ? ["host"] : []);
+  const row = (k) => `<button class="li click" data-k="${k}"><span class="avatar-ic blue">${ic(RESTART[k].icon)}</span><span class="txt"><span class="t1" style="display:block">${RESTART[k].title}</span><span class="t2" style="display:block">${RESTART[k].text}</span></span><span class="chev">${ic("chevron")}</span></button>`;
+  const d = openDialog(one ? `Restart ${esc(list[0].name)}` : "Restart instances", `
+    <div class="opts">${kinds.filter((k) => k !== "host").map(row).join("")}${kinds.includes("host") ? `<div class="sechead">Machine</div>${row("host")}` : ""}</div>`, "");
+  d.body.classList.add("flush");
+  d.el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-k]");
+    if (b) one ? restartConfirm(list[0], b.dataset.k) : restartPick(list, b.dataset.k);
+  });
+}
+
+function restartConfirm(i, kind) {
+  const r = RESTART[kind];
+  const d = openDialog(`${esc(r.ok)} ${esc(i.name)}?`, `<p style="margin-top:0">${r.confirm}</p>`,
+    `<button class="btn plain" data-r="0">Cancel</button><button class="btn filled" data-r="1">${esc(r.ok)}</button>`);
+  d.el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-r],[data-close]");
+    if (!b) return;
+    if (b.dataset.r !== "1") return closeDialog();
+    b.disabled = true; b.textContent = kind === "host" ? "Checking…" : "Asking…";
+    try {
+      await api("POST", `/api/instances/${i.id}/restart`, { kind });
+      closeDialog(); toast(`${RESTARTING[kind]} on ${i.name}. HassFleet tells you when it is back.`); refreshAll();
+    } catch (err) { closeDialog(); toast(err.message); }
+  });
+}
+
+function restartPick(list, kind) {
+  const r = RESTART[kind];
+  const ok = (i) => canRestartNow(i) && (kind !== "host" || canReboot(i));
+  const why = (i) => !i.online ? "offline" : i.restarting ? "already restarting" : i.updating ? "updating" : kind === "host" && !canReboot(i) ? "cannot reboot from Home Assistant" : "";
+  const d = openDialog(esc(r.title), `
+    <p style="margin-top:0">${r.confirm} HassFleet does them <b>one at a time</b>: the next starts when the one before is back, and if one does not come back it stops.</p>
+    <div class="picks">${list.map((i) => `<label class="li short"><input type="checkbox" value="${esc(i.id)}" ${ok(i) ? "checked" : "disabled"}><span class="txt"><span class="t1" style="display:block">${esc(i.name)}</span>${ok(i) ? "" : `<span class="t2" style="display:block">${esc(why(i))}</span>`}</span></label>`).join("")}</div>`,
+    `<button class="btn plain" data-r="0">Cancel</button><button class="btn filled" data-r="1"></button>`);
+  const go = d.actions.querySelector('[data-r="1"]');
+  const sync = () => { const n = d.body.querySelectorAll("input:checked").length; go.disabled = !n; go.textContent = n > 1 ? `${r.ok} ${n} one by one` : `${r.ok}${n ? " 1" : ""}`; };
+  sync();
+  d.body.addEventListener("change", sync);
+  d.el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-r],[data-close]");
+    if (!b) return;
+    if (b.dataset.r !== "1") return closeDialog();
+    const ids = [...d.body.querySelectorAll("input:checked")].map((x) => x.value);
+    b.disabled = true;
+    try {
+      await api("POST", "/api/restart", { kind, ids });
+      closeDialog(); toast(`${RESTARTING[kind]} on ${ids.length} instance${ids.length === 1 ? "" : "s"}, one at a time. See Activity for how it went.`); refreshAll();
+    } catch (err) { closeDialog(); toast(err.message); }
+  });
+}
+
+function restartBanner(i) {
+  const r = i.restarting;
+  if (!r) return "";
+  const t = r.queued ? "Waiting to restart…" : `${RESTARTING[r.kind] || "Restarting"}…`;
+  const sub = r.queued ? "It restarts when the instance before it is back." : `Asked ${esc(ago(r.since))} · HassFleet waits until it answers again`;
+  return `<div class="state-bar">${ic("autorenew")}<div><div class="t1">${t}</div><div class="muted">${sub}</div></div></div>`;
 }
 
 function openHA(i) { const u = haURL(i); if (u) window.open(u, "_blank", "noopener"); }
@@ -849,6 +930,7 @@ function renderShell() {
         ${r === "instance" ? `<a class="icon-btn back" href="#/fleet" aria-label="Back to Fleet" title="Back to Fleet">${ic("back")}</a>` : ""}
         ${r === "settings" && S.settingsTab ? `<a class="icon-btn back" href="#/settings" aria-label="Back to Settings" title="Back to Settings">${ic("back")}</a>` : ""}
         <h1>${r === "instance" ? esc((S.instances.find((x) => x.id === S.detailId) || {}).name || "Instance") : r === "settings" ? settingsTitle() : TITLES[r]}</h1>
+        ${r === "fleet" && S.instances.some((i) => can(i, "update")) ? `<button class="icon-btn" data-a="restart-many" aria-label="Restart instances" title="Restart instances">${ic("restart")}</button>` : ""}
         ${["fleet", "updates", "repairs"].includes(r) && S.instances.some((i) => can(i, "update")) ? `<button class="icon-btn" data-a="check-all" aria-label="Check all instances now" title="Check all instances now">${ic("refresh")}</button>` : ""}
         <button class="icon-btn" data-a="theme" aria-label="Theme: ${THEME_LABEL[getTheme()]} (click to change)" title="Theme: ${THEME_LABEL[getTheme()]} (click to change)">${ic(THEME_ICON[getTheme()])}</button>
       </header>
@@ -876,6 +958,7 @@ function renderPage() {
 
 function statusCell(i) {
   if (i.mode !== "direct" && !i.enrolled) return `<span class="st warn">${ic("alert", "s")}Waiting for connector</span>`;
+  if (i.restarting) return `<span class="st warn">${ic("autorenew", "s")}${i.restarting.queued ? "Waiting to restart" : "Restarting"}</span>`;
   if (!i.online) return `<span class="st bad">${ic("offline", "s")}Offline</span>`;
   if (i.last_error) return `<span class="st err">${ic("alert", "s")}Error</span>`;
   if (i.updating) return `<span class="st warn">${ic("update", "s")}Updating</span>`;
@@ -1097,6 +1180,7 @@ function infoCard(i) {
     ${st && st.warnings && st.warnings.length ? row("Note", esc(st.warnings.join(" "))) : ""}
     <div class="card-actions"><span></span><div class="right">
       ${can(i, "update") ? `<button class="btn plain" data-a="refresh" data-id="${esc(i.id)}">Check now</button>` : ""}
+      ${can(i, "update") ? `<button class="btn plain" data-a="restart" data-id="${esc(i.id)}" ${canRestartNow(i) ? "" : "disabled"}>${ic("restart", "xs")}Restart…</button>` : ""}
       ${i.mode !== "direct" && can(i, "manage") ? `<button class="btn plain" data-a="rekey" data-id="${esc(i.id)}">New connection key</button>` : ""}
       ${haURL(i) ? `<a class="btn plain" href="${esc(haURL(i))}" target="_blank" rel="noopener">${ic("open", "xs")}Open Home Assistant</a>` : ""}
       <a class="btn plain" href="#/instance/${encodeURIComponent(i.id)}">Details</a>
@@ -1127,10 +1211,11 @@ function instancePage() {
     </div>
     <div class="card-actions"><span class="muted">${st ? `Checked ${esc(ago(st.checked_at))}` : "Not checked yet"}</span><div class="right">
       ${can(i, "update") ? `<button class="btn plain" data-a="refresh" data-id="${esc(i.id)}">Check now</button>` : ""}
+      ${can(i, "update") ? `<button class="btn plain" data-a="restart" data-id="${esc(i.id)}" ${canRestartNow(i) ? "" : "disabled"}>${ic("restart", "xs")}Restart…</button>` : ""}
       ${i.mode !== "direct" && can(i, "manage") ? `<button class="btn plain" data-a="rekey" data-id="${esc(i.id)}">New connection key</button>` : ""}
       ${url ? `<a class="btn filled" href="${esc(url)}" target="_blank" rel="noopener">${ic("open", "xs")}Open Home Assistant</a>` : ""}
     </div></div></section>`;
-  return `<div class="content narrow">${hero}
+  return `<div class="content narrow">${restartBanner(i)}${hero}
     <div class="cards">${updatesCard(i)}${repairsCard(i)}</div>
     <div class="cards">${systemCard(i)}${connectionCard(i)}</div>
     <div class="cards">${instanceActivityCard(i)}</div></div>`;
@@ -1928,6 +2013,8 @@ document.addEventListener("click", async (e) => {
     case "rekey": if (inst) openAddWizard(inst); break;
     case "repair": if (inst) repairDialog(inst, el.dataset.k, +el.dataset.n); break;
     case "token": e.preventDefault(); if (inst) tokenDialog(inst); break;
+    case "restart": if (inst) restartDialog([inst]); break;
+    case "restart-many": restartDialog(S.instances.filter((i) => can(i, "update"))); break;
     case "skip": {
       if (!inst || !inst.status) break;
       const ids = inst.status.updates.filter((u) => !u.can_install).map((u) => u.entity_id);
@@ -1962,6 +2049,7 @@ document.addEventListener("click", async (e) => {
       if (haURL(inst)) items.push({ icon: "open", label: "Open Home Assistant", run: () => openHA(inst) });
       else if (can(inst, "manage")) items.push({ icon: "open", label: "Open Home Assistant…", run: () => addressDialog(inst) });
       if (problems(inst)) items.push({ icon: "wrench", label: `Repairs (${problems(inst)})`, run: () => { location.hash = `#/instance/${encodeURIComponent(id)}`; } });
+      if (canRestartNow(inst)) items.push({ icon: "restart", label: "Restart…", run: () => restartDialog([inst]) });
       if (can(inst, "update")) items.push({ icon: "refresh", label: "Check now", run: async () => { await api("POST", `/api/instances/${id}/refresh`).catch((err) => toast(err.message)); refreshAll(); } });
       if (can(inst, "manage")) items.push({ icon: "pencil", label: "Rename", run: async () => {
         const name = await promptDialog("Rename instance", "Name", inst.name);
@@ -2051,11 +2139,15 @@ document.addEventListener("change", (e) => {
 });
 
 // Keep the fleet fresh while the page is open.
+// Every 15 seconds, or every 3 while an instance restarts.
+let lastPoll = Date.now();
 setInterval(() => {
   if (document.hidden || !S.me || !S.me.logged_in || !S.me.setup_done) return;
   if ($("#dialog") || $(".popmenu") || document.activeElement?.closest("form")) return;
+  if (Date.now() - lastPoll < 15000 && !S.instances.some((i) => i.restarting)) return;
+  lastPoll = Date.now();
   refreshAll(true);
-}, 15000);
+}, 3000);
 
 (async function boot() {
   try {
