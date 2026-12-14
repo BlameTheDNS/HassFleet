@@ -15,8 +15,17 @@ HassFleet shows the instance as connected within a few seconds.
 
 The connector only answers a fixed set of requests:
 
-- read the Home Assistant version, pending updates, Repairs and backup list
+- read the Home Assistant version, pending updates, Repairs, backup list,
+  devices that do not respond, low batteries, the processor and memory use,
+  and the warnings and errors in the system log
 - install updates you selected in HassFleet, with a backup first if you chose that
+- look for new versions, and skip a version
+- restart Home Assistant (also in safe mode) or reboot the machine
+- make a backup now
+- send a message with a `notify` service
+- send a backup to HassFleet, only when you switch on **Allow backup copies**
+  in the **Configuration** tab. Encrypted backups stay encrypted with this
+  instance's backup key; HassFleet cannot open them.
 
 It cannot control devices, change configuration, call other services or open
 a shell. The connection goes out from this instance to HassFleet over TLS, and

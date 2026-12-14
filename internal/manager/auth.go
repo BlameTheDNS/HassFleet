@@ -412,7 +412,7 @@ func (m *Manager) audit(r *http.Request, level, instance, text string) {
 
 // auditKind marks account and access changes as security notifications.
 func auditKind(text string) string {
-	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings"} {
+	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings", "Backup copies switched", "Backup copy downloaded"} {
 		if strings.HasPrefix(text, p) {
 			return kindSecurity
 		}

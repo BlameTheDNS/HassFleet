@@ -1,8 +1,10 @@
 # HassFleet
 
 Manage all your Home Assistant instances from one screen: which ones are
-online, which updates are waiting, open Repairs and the last backup, with an
-Update button. The dashboard follows Home Assistant's own look.
+online, which updates are waiting, open Repairs, health (disk, memory,
+devices that do not respond, low batteries), the log and the last backup,
+with buttons to update, restart and back up. HassFleet can keep copies of
+backups off the instance. The dashboard follows Home Assistant's own look.
 
 Instances connect **out** to HassFleet, so they need no port forwarding. Only
 the manager needs one reachable port.
@@ -79,8 +81,9 @@ gets a reset link from an admin.
 
 Under **Settings › Notifications** an admin chooses what to be told about:
 an instance offline for a few minutes, an integration that fails to set up,
-updates that finished or did not work, new updates, a backup that is too old,
-and sign-in problems or account changes. Alerts that follow each other
+updates that finished or did not work, new updates, a backup that is too old
+or did not work, a disk that is 90% full or a battery at 20% or lower, and
+sign-in problems or account changes. Alerts that follow each other
 closely are sent as one message.
 
 - **Home Assistant:** through a notify service on one of your instances, for
@@ -96,14 +99,40 @@ closely are sent as one message.
 | Status, version, Repairs | yes | yes | yes |
 | Core, OS and app updates | yes | Core via new image | as the instance |
 | HACS and device firmware updates | yes | yes | yes |
-| Backups | yes | yes (HA 2025.1+) | yes |
+| Backups, Back up now, copies | yes | yes (HA 2025.1+) | yes |
+| Disk use | yes | – | – |
+| Memory and processor use | connector app | – | – |
+| Devices not responding, low batteries, log | yes | yes | yes |
+
+## Backups
+
+**Back up now…** on an instance (or the backup button at the top of Fleet for
+several, one at a time) makes a backup like Home Assistant's automatic ones,
+with the same locations and encryption key, or of Home Assistant only. It
+needs update rights.
+
+HassFleet can also keep **copies** of backups, so they survive when the
+instance's disk does not. Switch on *Copy every new backup to HassFleet* in an
+instance's Backups card (manage rights). HassFleet then copies each new
+backup and keeps the newest 3 (Settings › Backups). Copies are stored in
+`/data/backups` of the manager, so give it room. Only people with manage
+rights can download them. An encrypted backup stays encrypted: HassFleet
+cannot open it, so keep the instance's backup key.
+
+For instances with a connector, the instance's owner must allow it first:
+turn on **Allow backup copies** in the HassFleet Connector app's
+configuration, or give the Docker connector `HASSFLEET_BACKUP_COPIES=true`.
+HassFleet cannot turn this on itself. Removing an instance deletes its
+copies.
 
 ## Security
 
 - The connector answers only a fixed list of requests: read status, install
   the updates you selected, look for new versions (refresh update entities),
   skip an update's current version, restart Home Assistant (also in safe
-  mode) or reboot the machine, and send a message with a `notify` service.
+  mode) or reboot the machine, make a backup, read the log, and send a
+  message with a `notify` service. Sending a backup to HassFleet only works
+  when the instance's owner allowed it in the connector's own configuration.
   It cannot control devices, change configuration or call other services,
   so even a compromised manager cannot take over an instance.
 - Connectors pin the manager's self-signed certificate (its fingerprint is

@@ -3,7 +3,9 @@
 package hatest
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -32,6 +34,75 @@ type Fake struct {
 	downUntil time.Time
 	downtime  time.Duration
 	badConfig bool
+	backups   []fakeBackup
+	backingUp time.Time // when the running backup is done; zero when none runs
+	backupErr string    // makes the next backup fail with this reason
+	lastFail  string
+	downloads []string
+}
+
+type fakeBackup struct {
+	id, name, date string
+	size           int
+	auto           bool
+}
+
+// BackupTime is how long a backup takes in the fake.
+var BackupTime = 1500 * time.Millisecond
+
+// FailNextBackup makes the next backup fail with reason.
+func (s *Fake) FailNextBackup(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.backupErr = reason
+}
+
+// Downloads returns the backup IDs downloaded so far.
+func (s *Fake) Downloads() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.downloads...)
+}
+
+// BackupContent is what the fake serves for a backup.
+func BackupContent(id string, size int) []byte {
+	return bytes.Repeat([]byte(id+"-"), size/(len(id)+1)+1)[:size]
+}
+
+func (s *Fake) startBackup(auto bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.backingUp = time.Now().Add(BackupTime)
+	n := len(s.backups) + 1
+	name := "Manual backup"
+	if auto {
+		name = "Automatic backup 2026.11.3"
+	}
+	s.backups = append(s.backups, fakeBackup{id: fmt.Sprintf("new%d", n), name: name, size: 3000 + n, auto: auto})
+}
+
+// backupState settles a finished backup and returns the manager state.
+func (s *Fake) backupState() (state string, list []fakeBackup, failed string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.backingUp.IsZero() && time.Now().After(s.backingUp) {
+		s.backingUp = time.Time{}
+		last := &s.backups[len(s.backups)-1]
+		if s.backupErr != "" {
+			s.lastFail, s.backupErr = s.backupErr, ""
+			s.backups = s.backups[:len(s.backups)-1]
+		} else {
+			last.date = time.Now().UTC().Format(time.RFC3339Nano)
+			s.lastFail = ""
+		}
+	}
+	state = "idle"
+	list = s.backups
+	if !s.backingUp.IsZero() {
+		state = "create_backup"
+		list = s.backups[:len(s.backups)-1]
+	}
+	return state, append([]fakeBackup(nil), list...), s.lastFail
 }
 
 // SetDowntime sets how long the fake is unreachable after a restart.
@@ -123,8 +194,17 @@ func (s *Fake) states() []map[string]any {
 		}
 		return map[string]any{"entity_id": id, "state": st, "attributes": a}
 	}
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339Nano) }
 	return []map[string]any{
 		{"entity_id": "light.kitchen", "state": "on", "attributes": map[string]any{}},
+		{"entity_id": "light.woonkamer", "state": "unavailable", "attributes": map[string]any{"friendly_name": "Woonkamer lamp"}, "last_changed": ago(50 * time.Hour)},
+		{"entity_id": "sensor.woonkamer_lamp_rssi", "state": "unavailable", "attributes": map[string]any{}, "last_changed": ago(49 * time.Hour)},
+		{"entity_id": "sensor.zolder_temperature", "state": "unavailable", "attributes": map[string]any{}, "last_changed": ago(40 * time.Minute)},
+		{"entity_id": "sensor.gang_temperature", "state": "unavailable", "attributes": map[string]any{}, "last_changed": ago(3 * time.Hour)},
+		{"entity_id": "sensor.gang_humidity", "state": "51", "attributes": map[string]any{}, "last_changed": ago(time.Minute)},
+		{"entity_id": "sensor.voordeur_battery", "state": "8", "attributes": map[string]any{"device_class": "battery", "unit_of_measurement": "%", "friendly_name": "Voordeur sensor Battery"}},
+		{"entity_id": "sensor.gang_battery", "state": "64", "attributes": map[string]any{"device_class": "battery", "unit_of_measurement": "%", "friendly_name": "Gang Battery"}},
+		{"entity_id": "binary_sensor.rookmelder_battery", "state": "on", "attributes": map[string]any{"device_class": "battery", "friendly_name": "Rookmelder hal battery"}},
 		upd("update.home_assistant_core_update", "Home Assistant Core", "2026.11.3", "2026.12.1", true, 1|8|16, ""),
 		upd("update.home_assistant_operating_system_update", "Home Assistant Operating System", "17.1", "17.2", true, 1|4|16, ""),
 		upd("update.home_assistant_supervisor_update", "Home Assistant Supervisor", "2026.12.0", "2026.12.0", false, 1, ""),
@@ -145,7 +225,10 @@ func New(t *testing.T) *Server {
 
 // NewFake returns the fake as a plain handler, e.g. for a dev server.
 func NewFake() *Fake {
-	s := &Fake{skipped: map[string]bool{}, downtime: 10 * time.Second}
+	s := &Fake{skipped: map[string]bool{}, downtime: 10 * time.Second, backups: []fakeBackup{
+		{id: "a", name: "Old backup", date: "2026-12-01T03:00:00Z", size: 2100, auto: true},
+		{id: "b", name: "Automatic backup 2026.11.3", date: "2026-12-09T03:00:00.123456+00:00", size: 2200, auto: true},
+	}}
 	mux := http.NewServeMux()
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +249,31 @@ func NewFake() *Fake {
 			"external_url": "https://thuis.example.nl", "internal_url": nil,
 			"components": []string{"template", "sensor.template", "mqtt", "zha", "backup"},
 		})
+	}))
+	mux.HandleFunc("GET /api/backup/download/{id}", auth(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		_, list, _ := s.backupState()
+		for _, b := range list {
+			if b.id == id && r.URL.Query().Get("agent_id") == "hassio.local" {
+				s.mu.Lock()
+				s.downloads = append(s.downloads, id)
+				s.mu.Unlock()
+				w.Header().Set("Content-Length", fmt.Sprint(b.size))
+				_, _ = w.Write(BackupContent(id, b.size))
+				return
+			}
+		}
+		http.Error(w, "404: Not Found", http.StatusNotFound)
+	}))
+	// Supervisor endpoints, under /sv for tests that set SupervisorURL.
+	mux.HandleFunc("GET /sv/info", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"hassos": "17.1", "machine": "generic-x86-64", "supervisor": "2026.12.0"}})
+	}))
+	mux.HandleFunc("GET /sv/host/info", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"hostname": "homeassistant", "operating_system": "Home Assistant OS 17.1", "disk_total": 31.3, "disk_used": 27.4}})
+	}))
+	mux.HandleFunc("GET /sv/core/stats", auth(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"cpu_percent": 4.2, "memory_usage": 1288490188, "memory_limit": 4080218931, "memory_percent": 31.6}})
 	}))
 	mux.HandleFunc("GET /api/states", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(s.states())
@@ -322,10 +430,45 @@ func NewFake() *Fake {
 					res["error"] = map[string]string{"code": "unknown_error", "message": "not in the fake"}
 				}
 			case "backup/info":
-				res["result"] = map[string]any{"backups": []map[string]any{
-					{"backup_id": "a", "date": "2026-12-01T03:00:00Z"},
-					{"backup_id": "b", "date": "2026-12-09T03:00:00Z"},
-				}}
+				state, list, failed := s.backupState()
+				backups := []map[string]any{}
+				for _, b := range list {
+					backups = append(backups, map[string]any{"backup_id": b.id, "name": b.name, "date": b.date, "with_automatic_settings": b.auto,
+						"agents": map[string]any{"hassio.local": map[string]any{"protected": b.id != "a", "size": b.size}}})
+				}
+				info := map[string]any{"backups": backups, "state": state}
+				if failed != "" {
+					info["last_action_event"] = map[string]any{"manager_state": "create_backup", "state": "failed", "reason": failed}
+				}
+				res["result"] = info
+			case "backup/generate_with_automatic_settings", "backup/generate":
+				if a.AccessToken == UserToken {
+					res["success"] = false
+					res["error"] = map[string]string{"code": "unauthorized", "message": "Unauthorized"}
+					break
+				}
+				s.startBackup(msg["type"] == "backup/generate_with_automatic_settings")
+				res["result"] = map[string]any{"backup_job_id": "job"}
+			case "backup/config/info":
+				res["result"] = map[string]any{"config": map[string]any{"create_backup": map[string]any{"agent_ids": []string{"hassio.local"}, "password": "secret"}}}
+			case "config/entity_registry/list":
+				dev := func(id, dev, platform string) map[string]any {
+					return map[string]any{"entity_id": id, "device_id": dev, "platform": platform, "disabled_by": nil}
+				}
+				res["result"] = []map[string]any{
+					dev("light.woonkamer", "d1", "zha"), dev("sensor.woonkamer_lamp_rssi", "d1", "zha"),
+					dev("sensor.zolder_temperature", "d2", "zwave_js"),
+					dev("sensor.gang_temperature", "d3", "zha"), dev("sensor.gang_humidity", "d3", "zha"), dev("sensor.gang_battery", "d3", "zha"),
+					dev("sensor.voordeur_battery", "d4", "zha"), dev("binary_sensor.rookmelder_battery", "d5", "zwave_js"),
+					{"entity_id": "light.kitchen", "device_id": nil, "platform": "hue", "disabled_by": nil},
+				}
+			case "config/device_registry/list":
+				dev := func(id, name string) map[string]any {
+					return map[string]any{"id": id, "name": name, "name_by_user": nil, "disabled_by": nil}
+				}
+				res["result"] = []map[string]any{dev("d1", "Woonkamer lamp"), dev("d2", "Thermostaat zolder"), dev("d3", "Gang sensor"), dev("d4", "Voordeur sensor"), dev("d5", "Rookmelder hal")}
+			case "manifest/list":
+				res["result"] = []map[string]any{{"domain": "zha", "name": "Zigbee Home Automation"}, {"domain": "zwave_js", "name": "Z-Wave"}}
 			default:
 				res["success"] = false
 				res["error"] = map[string]string{"code": "unknown_command", "message": "Unknown command."}

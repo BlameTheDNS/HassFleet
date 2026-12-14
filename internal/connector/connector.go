@@ -39,6 +39,10 @@ type Connector struct {
 	Mode      string // "app" or "docker"
 	StatePath string
 	Version   string
+	// AllowBackupCopies lets the manager download backups. The owner of the
+	// instance switches it on in the connector's own configuration, so a
+	// manager cannot.
+	AllowBackupCopies bool
 
 	mu         sync.Mutex
 	installing bool
@@ -113,7 +117,7 @@ func (c *Connector) RunOnce(ctx context.Context) error {
 	st := c.loadState()
 	hello := proto.Hello{
 		Protocol: proto.ProtocolVersion, Version: c.Version,
-		InstanceID: c.Key.InstanceID, Mode: c.Mode,
+		InstanceID: c.Key.InstanceID, Mode: c.Mode, BackupCopies: c.AllowBackupCopies,
 	}
 	hello.Hostname, _ = os.Hostname()
 	// A new key (different code or instance) means enrolling again.
@@ -168,7 +172,70 @@ func (c *Connector) handle(stream net.Conn) {
 	if err := proto.Read(stream, &req); err != nil {
 		return
 	}
+	switch req.Op {
+	case proto.OpBackup:
+		_ = stream.SetDeadline(time.Now().Add(backupWait + time.Minute))
+	case proto.OpBackupDownload:
+		_ = stream.SetDeadline(time.Now().Add(downloadWait))
+		c.sendBackup(stream, req)
+		return
+	}
 	_ = proto.Write(stream, c.serve(req))
+}
+
+// How long a backup and a download may take.
+const (
+	backupWait   = 60 * time.Minute
+	downloadWait = 6 * time.Hour
+)
+
+// sendBackup answers OpBackupDownload: a Response, then the backup itself.
+func (c *Connector) sendBackup(stream net.Conn, req proto.Request) {
+	if !c.AllowBackupCopies {
+		_ = proto.Write(stream, proto.Response{Error: errCopiesOff})
+		return
+	}
+	if !ha.ValidBackupRef(req.BackupID, req.Agent) {
+		_ = proto.Write(stream, proto.Response{Error: "unknown backup"})
+		return
+	}
+	log.Printf("sending backup %s to the manager", req.BackupID)
+	// The answer goes out with the first bytes, so a refusal from Home
+	// Assistant can still be told.
+	w := &startWriter{stream: stream}
+	ctx, cancel := context.WithTimeout(context.Background(), downloadWait)
+	defer cancel()
+	n, err := c.Client.DownloadBackup(ctx, req.BackupID, req.Agent, w)
+	if err != nil {
+		if !w.started {
+			_ = proto.Write(stream, proto.Response{Error: err.Error()})
+		}
+		log.Printf("sending backup %s: %v", req.BackupID, err)
+		return
+	}
+	if !w.started {
+		_ = proto.Write(stream, proto.Response{OK: true})
+	}
+	log.Printf("sent backup %s (%d bytes)", req.BackupID, n)
+}
+
+// errCopiesOff is the answer when the owner did not allow backup copies.
+const errCopiesOff = "copying backups is switched off in the HassFleet Connector on this instance"
+
+// startWriter writes the OK answer before the first bytes of the backup.
+type startWriter struct {
+	stream  net.Conn
+	started bool
+}
+
+func (w *startWriter) Write(p []byte) (int, error) {
+	if !w.started {
+		w.started = true
+		if err := proto.Write(w.stream, proto.Response{OK: true}); err != nil {
+			return 0, err
+		}
+	}
+	return w.stream.Write(p)
 }
 
 func (c *Connector) serve(req proto.Request) proto.Response {
@@ -239,6 +306,28 @@ func (c *Connector) serve(req proto.Request) proto.Response {
 			return proto.Response{Error: err.Error()}
 		}
 		return proto.Response{OK: true}
+	case proto.OpLogs:
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		logs, err := c.Client.Logs(ctx)
+		if err != nil {
+			return proto.Response{Error: err.Error()}
+		}
+		return proto.Response{OK: true, Logs: logs}
+	case proto.OpBackup:
+		if !ha.ValidBackup(req.BackupKind) {
+			return proto.Response{Error: "unknown kind of backup"}
+		}
+		log.Printf("making a backup: %s", req.BackupKind)
+		ctx, cancel := context.WithTimeout(context.Background(), backupWait)
+		defer cancel()
+		b, err := c.Client.Backup(ctx, req.BackupKind)
+		if err != nil {
+			log.Printf("backup: %v", err)
+			return proto.Response{Error: err.Error()}
+		}
+		log.Printf("backup %s made", b.ID)
+		return proto.Response{OK: true, Backup: b}
 	case proto.OpSkip:
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

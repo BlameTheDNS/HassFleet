@@ -2,3 +2,6 @@ configuration:
   connection_key:
     name: Connection key
     description: The key from HassFleet's Add instance wizard (starts with hfk1_).
+  backup_copies:
+    name: Allow backup copies
+    description: Let HassFleet download this instance's backups to keep copies of them. Encrypted backups stay encrypted with this instance's backup key; HassFleet cannot open them.

@@ -6,6 +6,7 @@ const ADD_REPO_LINK = "https://my.home-assistant.io/redirect/supervisor_add_addo
 
 // Material Design Icons (the set Home Assistant uses).
 const P = {
+  battery: "M16,20H8V6H16M16.67,4H15V2H9V4H7.33A1.33,1.33 0 0,0 6,5.33V20.67C6,21.4 6.6,22 7.33,22H16.67A1.33,1.33 0 0,0 18,20.67V5.33C18,4.6 17.4,4 16.67,4M15,16H9V19H15V16Z",
   restart: "M12,4C14.1,4 16.1,4.8 17.6,6.3C20.7,9.4 20.7,14.5 17.6,17.6C15.8,19.5 13.3,20.2 10.9,19.9L11.4,17.9C13.1,18.1 14.9,17.5 16.2,16.2C18.5,13.9 18.5,10.1 16.2,7.7C15.1,6.6 13.5,6 12,6V10.6L7,5.6L12,0.6V4M6.3,17.6C3.7,15 3.3,11 5.1,7.9L6.6,9.4C5.5,11.6 5.9,14.4 7.8,16.2C8.3,16.7 8.9,17.1 9.6,17.4L9,19.4C8,19 7.1,18.4 6.3,17.6Z",
   autorenew: "M12,6V9L16,5L12,1V4A8,8 0 0,0 4,12C4,13.57 4.46,15.03 5.24,16.26L6.7,14.8C6.25,13.97 6,13 6,12A6,6 0 0,1 12,6M18.76,7.74L17.3,9.2C17.74,10.04 18,11 18,12A6,6 0 0,1 12,18V15L8,19L12,23V20A8,8 0 0,0 20,12C20,10.43 19.54,8.97 18.76,7.74Z",
   lifebuoy: "M19.79,15.41C20.74,13.24 20.74,10.75 19.79,8.59L17.05,9.83C17.65,11.21 17.65,12.78 17.06,14.17L19.79,15.41M15.42,4.21C13.25,3.26 10.76,3.26 8.59,4.21L9.83,6.94C11.22,6.35 12.79,6.35 14.18,6.95L15.42,4.21M4.21,8.58C3.26,10.76 3.26,13.24 4.21,15.42L6.95,14.17C6.35,12.79 6.35,11.21 6.95,9.82L4.21,8.58M8.59,19.79C10.76,20.74 13.25,20.74 15.42,19.78L14.18,17.05C12.8,17.65 11.22,17.65 9.84,17.06L8.59,19.79M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M12,8A4,4 0 0,0 8,12A4,4 0 0,0 12,16A4,4 0 0,0 16,12A4,4 0 0,0 12,8Z",
@@ -301,6 +302,233 @@ function restartBanner(i) {
   return `<div class="state-bar">${ic("autorenew")}<div><div class="t1">${t}</div><div class="muted">${sub}</div></div></div>`;
 }
 
+// ---- backups ----------------------------------------------------------------------
+
+const BACKUP = {
+  auto: { title: "Like the automatic backups", text: "Same contents, locations and encryption key as set in Home Assistant." },
+  core: { title: "Home Assistant only", text: "Settings and history, without apps and media. Quicker." },
+};
+const canBackupNow = (i) => can(i, "update") && i.online && i.status && i.status.backup.available && !i.status.backup.busy && !i.backing_up && !i.restarting && !i.updating;
+const backupWhy = (i) => !i.online ? "offline" : !i.status || !i.status.backup.available ? "cannot make backups from here" : i.backing_up || i.status.backup.busy ? "already making a backup" : i.restarting ? "restarting" : i.updating ? "updating" : "";
+const copiesHint = (i) => i.mode === "docker"
+  ? "First allow it on the instance: give the connector container HASSFLEET_BACKUP_COPIES=true."
+  : "First allow it on the instance: turn on Allow backup copies in the HassFleet Connector app's configuration there.";
+function keepText() {
+  const n = S.settings && S.settings.keep_copies;
+  return !n ? "the newest few" : n === 1 ? "only the newest" : `the newest ${n}`;
+}
+function sizeText(n) {
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+  if (n >= 1 << 20) return `${Math.round(n / (1 << 20))} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} kB`;
+  return `${n} bytes`;
+}
+
+// backupDialog asks what to back up. With one instance it backs up that one;
+// with more it asks which, and backs them up one after another.
+function backupDialog(list) {
+  const one = list.length === 1;
+  const ok = (i) => canBackupNow(i);
+  const anyCopies = list.some((i) => i.copies_allowed);
+  const d = openDialog(one ? `Back up ${esc(list[0].name)}` : "Back up instances", `
+    ${Object.entries(BACKUP).map(([k, b], n) => `<label class="radio"><input type="radio" name="bk" value="${k}" ${n ? "" : "checked"}><span><span class="t1">${b.title}</span><span class="muted">${b.text}</span></span></label>`).join("")}
+    ${one ? "" : `<div class="sub">Instances</div><div class="picks">${list.map((i) => `<label class="li short"><input type="checkbox" name="inst" value="${esc(i.id)}" ${ok(i) ? "checked" : "disabled"}><span class="txt"><span class="t1" style="display:block">${esc(i.name)}</span>${ok(i) ? "" : `<span class="t2" style="display:block">${esc(backupWhy(i))}</span>`}</span></label>`).join("")}</div>`}
+    <label class="check"><input type="checkbox" id="bk-copy" ${anyCopies ? "" : "disabled"}>Also keep a copy in HassFleet</label>
+    <p class="muted small">${anyCopies ? "An encrypted backup stays encrypted with the instance's backup key: HassFleet cannot open it, so keep that key." : esc(copiesHint(list[0]))}</p>
+    ${one ? "" : `<p class="muted small">HassFleet does them <b>one at a time</b>. If one fails, the next still goes ahead.</p>`}`,
+    `<button class="btn plain" data-r="0">Cancel</button><button class="btn filled" data-r="1">Back up</button>`);
+  const go = d.actions.querySelector('[data-r="1"]');
+  const sync = () => {
+    if (one) return;
+    const n = d.body.querySelectorAll("input[name=inst]:checked").length;
+    go.disabled = !n; go.textContent = n > 1 ? `Back up ${n} one by one` : "Back up";
+  };
+  sync();
+  d.body.addEventListener("change", sync);
+  d.el.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-r],[data-close]");
+    if (!b) return;
+    if (b.dataset.r !== "1") return closeDialog();
+    const kind = d.body.querySelector("input[name=bk]:checked").value;
+    const copy = $("#bk-copy").checked;
+    b.disabled = true; b.textContent = "Asking…";
+    try {
+      if (one) {
+        await api("POST", `/api/instances/${list[0].id}/backup`, { kind, copy });
+        toast(`Making a backup of ${list[0].name}. Activity tells you when it is done.`);
+      } else {
+        const ids = [...d.body.querySelectorAll("input[name=inst]:checked")].map((x) => x.value);
+        await api("POST", "/api/backup", { kind, copy, ids });
+        toast(`Backing up ${ids.length} instance${ids.length === 1 ? "" : "s"}, one at a time. See Activity for how it went.`);
+      }
+      closeDialog(); refreshAll();
+    } catch (err) { closeDialog(); toast(err.message); }
+  });
+}
+
+function backupBanner(i) {
+  const b = i.backing_up;
+  if (!b) return "";
+  const t = b.queued ? "Waiting to back up…" : "Making a backup…";
+  const sub = b.queued ? "It starts when the instance before it is done." : `Started ${esc(ago(b.since))} · ${esc(BACKUP[b.kind] ? BACKUP[b.kind].title.toLowerCase() : "")}${b.copy ? " · a copy follows" : ""}`;
+  return `<div class="state-bar">${ic("backup")}<div><div class="t1">${t}</div><div class="muted">${sub}</div></div></div>`;
+}
+
+// ---- health -----------------------------------------------------------------------
+
+const DISK_FULL = 90, BATTERY_LOW = 20;
+function diskPct(i) {
+  const h = i.status && i.status.host;
+  return h && h.disk_total ? Math.min(100, Math.round((h.disk_used / h.disk_total) * 100)) : null;
+}
+// healthSummary: a short word on disk, devices and batteries, or null when
+// HassFleet knows none of them.
+function healthSummary(i) {
+  const st = i.status;
+  if (!st) return null;
+  const h = st.health, disk = diskPct(i);
+  if (!h && disk === null) return null;
+  const parts = [];
+  let level = "ok";
+  if (disk !== null && disk >= DISK_FULL) { parts.push(`Disk ${disk}%`); level = "bad"; }
+  else if (disk !== null && disk >= 80) { parts.push(`Disk ${disk}%`); level = "warn"; }
+  const down = h ? h.unavailable.length : 0, low = h ? h.low_battery.length : 0;
+  if (down) { parts.push(`${down} device${down === 1 ? "" : "s"}`); if (level === "ok") level = "warn"; }
+  if (low) { parts.push(`${low} batter${low === 1 ? "y" : "ies"}`); if (level === "ok") level = "warn"; }
+  return { level, text: parts.length ? parts.join(" · ") : "Good" };
+}
+function healthCell(i) {
+  const h = healthSummary(i);
+  if (!h) return `<span class="muted">–</span>`;
+  if (h.level === "ok") return `<span class="muted">${ic("ok", "s")}Good</span>`;
+  return `<span class="st ${h.level === "bad" ? "err" : "warn"}">${ic("alert", "s")}${esc(h.text)}</span>`;
+}
+
+function meterRow(label, text, pct, warnAt) {
+  const lvl = pct >= DISK_FULL ? "high" : warnAt && pct >= warnAt ? "mid" : "";
+  return [label, `<span class="${lvl === "high" ? "err-text" : lvl === "mid" ? "warn-text" : ""}">${text}</span><div class="meter ${lvl}"><span style="width:${pct}%"></span></div>`];
+}
+
+function healthCard(i) {
+  const st = i.status;
+  if (!st) return kvCard("Health", []);
+  const h = st.health, host = st.host, s = h && h.stats;
+  const rows = [];
+  if (host && host.disk_total) {
+    const pct = diskPct(i);
+    rows.push(meterRow("Disk", `${gb(host.disk_used)} of ${gb(host.disk_total)} used (${pct}%)`, pct, 80));
+  }
+  if (s) {
+    const mp = Math.round(s.memory_percent);
+    rows.push(meterRow("Memory", `${gb(s.memory_used / 1024)} of ${gb(s.memory_limit / 1024)} used by Home Assistant (${mp}%)`, mp, 80));
+    const cp = Math.min(100, Math.round(s.cpu_percent));
+    rows.push(meterRow("Processor", `${cp}% used by Home Assistant`, cp, 80));
+  }
+  const body = rows.map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("");
+  let lists = "";
+  const old = !h && i.mode !== "direct";
+  if (h) {
+    const shown = 6;
+    const more = (n) => n > shown ? `<div class="empty">and ${n - shown} more</div>` : "";
+    if (h.unavailable.length) lists += `<div class="sub">Devices not responding (${h.unavailable.length})</div>` + h.unavailable.slice(0, shown).map((d) =>
+      `<div class="li short"><span class="avatar-ic red">${ic("offline")}</span><div class="txt"><div class="t1">${esc(d.name)}</div><div class="t2">${[d.integration, d.since && !d.since.startsWith("0001") ? `since ${ago(d.since).replace(/ ago$/, "")}` : ""].filter(Boolean).map(esc).join(" · ")}</div></div></div>`).join("") + more(h.unavailable.length);
+    if (h.low_battery.length) lists += `<div class="sub">Batteries low (${h.low_battery.length})</div>` + h.low_battery.slice(0, shown).map((b) =>
+      `<div class="li short"><span class="avatar-ic ${b.level >= 0 && b.level <= 10 || b.level < 0 ? "red" : ""}">${ic("battery")}</span><div class="txt"><div class="t1">${esc(b.name)}</div><div class="t2">${[b.level >= 0 ? `${b.level}%` : "Low", b.integration].filter(Boolean).map(esc).join(" · ")}</div></div></div>`).join("") + more(h.low_battery.length);
+    if (!h.unavailable.length && !h.low_battery.length) lists = `<div class="li short"><span class="avatar-ic blue">${ic("ok")}</span><div class="txt"><div class="t1">All devices respond</div><div class="t2">No battery is at ${BATTERY_LOW}% or lower</div></div></div>`;
+  }
+  let note = "";
+  if (old) note = "Update the HassFleet Connector on this instance to 0.9.0 to see devices, batteries and memory use.";
+  else if (h && !s && st.supervisor_version) note = "Update the HassFleet Connector app to 0.9.0 and restart it to see memory and processor use.";
+  else if (h && !s) note = "Memory and processor use are only shown on Home Assistant OS and Supervised, through the connector app.";
+  const foot = `<div class="card-actions"><span class="muted">${note ? esc(note) : `Alert at ${DISK_FULL}% disk and ${BATTERY_LOW}% battery`}</span>${isAdmin() ? `<div class="right"><a class="btn plain" href="#/settings/notifications">Notifications</a></div>` : ""}</div>`;
+  return `<section class="card"><h2>Health</h2>${body ? `<div class="kv">${body}</div>` : ""}${lists}${!body && !lists ? `<div class="empty">No data yet.</div>` : ""}${foot}</section>`;
+}
+
+// ---- log --------------------------------------------------------------------------
+
+function logListHtml(logs) {
+  const when = (l) => `${esc(ago(l.time))}${l.count > 1 ? ` · ${l.count}×` : ""}`;
+  return `<div class="logs">${logs.map((l) => `
+    <div class="log"><div class="lh"><span class="lvl ${/^warn/i.test(l.level) ? "w" : ""}">${esc(l.level)}</span><span class="lg">${esc(l.logger)}</span><span class="cnt">${when(l)}</span></div>
+      <div class="msg">${esc(l.message)}</div>
+      ${l.source ? `<div class="src">${esc(l.source)}</div>` : ""}
+      ${l.exception ? `<details><summary>Traceback</summary><pre class="msg">${esc(l.exception)}</pre></details>` : ""}</div>`).join("")}</div>`;
+}
+
+function logCard(i) {
+  const st = i.status;
+  if (!st) return `<section class="card wide"><h2>Log</h2><div class="empty">No data yet.</div></section>`;
+  const lg = st.log;
+  const base = haURL(i);
+  if (!lg) {
+    const why = st.not_admin ? "Home Assistant only shows the log to an administrator." : i.mode !== "direct" ? "Update the HassFleet Connector on this instance to 0.9.0 to see the log here." : "The log could not be read.";
+    return `<section class="card wide"><h2>Log</h2><div class="empty">${esc(why)}</div></section>`;
+  }
+  const total = lg.errors + lg.warnings;
+  const body = total ? `<div class="card-content"><div class="pills"><span class="pill ${lg.errors ? "e" : ""}">Errors ${lg.errors}</span><span class="pill ${lg.warnings ? "w" : ""}">Warnings ${lg.warnings}</span></div>${logListHtml(lg.recent)}</div>`
+    : `<div class="li short"><span class="avatar-ic blue">${ic("ok")}</span><div class="txt"><div class="t1">No warnings or errors</div><div class="t2">Since Home Assistant last started</div></div></div>`;
+  return `<section class="card wide"><h2>Log</h2>${body}
+    <div class="card-actions"><span class="muted">Since Home Assistant last started</span><div class="right">
+      ${total > lg.recent.length ? `<button class="btn plain" data-a="logs" data-id="${esc(i.id)}">Show all ${total}</button>` : ""}
+      ${base ? `<a class="btn plain" href="${esc(base)}/config/logs" target="_blank" rel="noopener">${ic("open", "xs")}Logs in Home Assistant</a>` : ""}
+    </div></div></section>`;
+}
+
+async function logDialog(i) {
+  const d = openDialog(`Log of ${esc(i.name)}`, `<div class="empty">Loading…</div>`, `<button class="btn plain left" data-r="copy" disabled>${ic("copy", "xs")}Copy</button><button class="btn filled" data-r="0">Close</button>`);
+  d.el.querySelector(".dialog").classList.add("wide-dialog");
+  let logs = [];
+  try {
+    logs = await api("GET", `/api/instances/${i.id}/logs`);
+    if (!$("#dialog")) return;
+    d.body.innerHTML = logs.length ? logListHtml(logs) : `<p class="muted">No warnings or errors since Home Assistant last started.</p>`;
+    d.actions.querySelector("[data-r=copy]").disabled = !logs.length;
+  } catch (err) {
+    d.body.innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
+  }
+  d.el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-r],[data-close]");
+    if (!b) return;
+    if (b.dataset.r === "copy") {
+      copyText(logs.map((l) => [`${l.level} ${new Date(l.time).toLocaleString()}${l.count > 1 ? ` (${l.count}×)` : ""} ${l.logger}${l.source ? ` (${l.source})` : ""}`, l.message, l.exception].filter(Boolean).join("\n")).join("\n\n"));
+      return;
+    }
+    closeDialog();
+  });
+}
+
+// ---- backups card -----------------------------------------------------------------
+
+function backupsCard(i) {
+  const st = i.status;
+  if (!st) return kvCard("Backups", []);
+  const b = st.backup;
+  if (!b.available) return kvCard("Backups", [["Backups", "Not available on this installation"]]);
+  const newest = (b.backups || [])[0];
+  const rows = [
+    ["Last backup", b.last_backup ? `<span class="${i.backup_overdue ? "err-text" : ""}">${esc(ago(b.last_backup))}${newest ? ` · ${newest.automatic ? "automatic" : "manual"}` : ""}</span>` : `<span class="err-text">None yet</span>`],
+    ["In Home Assistant", `${b.count} backup${b.count === 1 ? "" : "s"}${newest && newest.size ? ` · newest ${sizeText(newest.size)}` : ""}`],
+  ];
+  if (b.busy && !i.backing_up) rows.push(["Now", "Home Assistant is making a backup"]);
+  if (b.last_failed) rows.push(["Last attempt", `<span class="err-text">Failed: ${esc(b.last_failed)}</span>`]);
+  const copies = i.copies || [];
+  let list = `<div class="sub">Copies in HassFleet (${copies.length})</div>`;
+  if (i.copying) list += `<div class="li short"><span class="avatar-ic blue"><span class="spinner"></span></span><div class="txt"><div class="t1">Copying a backup…</div><div class="t2">This can take a while for a large backup</div></div></div>`;
+  list += copies.map((c) => `<div class="li short"><span class="avatar-ic blue">${ic("backup")}</span><div class="txt"><div class="t1">${esc(new Date(c.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</div>
+      <div class="t2">${c.automatic ? "Automatic" : "Manual"} · ${sizeText(c.size)} · ${c.protected ? "encrypted" : `<span class="warn-text">not encrypted</span>`}</div></div>
+      ${can(i, "manage") ? `<a class="icon-btn" href="/api/instances/${encodeURIComponent(i.id)}/copies/${encodeURIComponent(c.id)}" download aria-label="Download this copy" title="Download">${ic("download")}</a>` : ""}</div>`).join("");
+  if (!copies.length && !i.copying) list += `<div class="empty">${i.copy_backups ? "The next backup is copied here." : "None. HassFleet can keep copies of new backups, off the instance."}</div>`;
+  let toggle = "";
+  if (can(i, "manage")) {
+    toggle = `<div class="card-content"><div class="switch-row"><button class="switch" role="switch" aria-checked="${!!i.copy_backups}" aria-label="Copy every new backup to HassFleet" data-a="copy-toggle" data-id="${esc(i.id)}"></button><span>Copy every new backup to HassFleet</span></div>
+      ${i.copy_backups && !i.copies_allowed ? `<p class="form-warn small" style="margin:8px 0 0">${esc(copiesHint(i))}</p>` : ""}</div>`;
+  }
+  return `<section class="card"><h2>Backups</h2><div class="kv">${rows.map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("")}</div>${list}${toggle}
+    <div class="card-actions"><span class="muted">${isAdmin() && S.settings && S.settings.keep_copies ? `HassFleet keeps ${keepText()}` : ""}</span><div class="right">
+      ${can(i, "update") ? `<button class="btn filled" data-a="backup" data-id="${esc(i.id)}" ${canBackupNow(i) ? "" : "disabled"}>${ic("backup", "xs")}Back up now…</button>` : ""}
+    </div></div></section>`;
+}
+
 function openHA(i) { const u = haURL(i); if (u) window.open(u, "_blank", "noopener"); }
 
 // loadRouteData fetches what the current page shows beyond the instances.
@@ -310,6 +538,7 @@ async function loadRouteData() {
   if (r === "settings" && S.settingsTab === "people") await loadUsers();
   if (r === "settings" && S.settingsTab === "notifications") await loadNotify();
   if (r === "activity" || r === "instance") S.events = await api("GET", "/api/events").catch(() => []);
+  if (r === "instance" && isAdmin() && !S.settings) S.settings = await api("GET", "/api/settings").catch(() => null);
 }
 
 async function loadMe() { S.me = await api("GET", "/api/state"); }
@@ -930,7 +1159,7 @@ function renderShell() {
         ${r === "instance" ? `<a class="icon-btn back" href="#/fleet" aria-label="Back to Fleet" title="Back to Fleet">${ic("back")}</a>` : ""}
         ${r === "settings" && S.settingsTab ? `<a class="icon-btn back" href="#/settings" aria-label="Back to Settings" title="Back to Settings">${ic("back")}</a>` : ""}
         <h1>${r === "instance" ? esc((S.instances.find((x) => x.id === S.detailId) || {}).name || "Instance") : r === "settings" ? settingsTitle() : TITLES[r]}</h1>
-        ${r === "fleet" && S.instances.some((i) => can(i, "update")) ? `<button class="icon-btn" data-a="restart-many" aria-label="Restart instances" title="Restart instances">${ic("restart")}</button>` : ""}
+        ${r === "fleet" && S.instances.some((i) => can(i, "update")) ? `<button class="icon-btn" data-a="backup-many" aria-label="Back up instances" title="Back up instances">${ic("backup")}</button><button class="icon-btn" data-a="restart-many" aria-label="Restart instances" title="Restart instances">${ic("restart")}</button>` : ""}
         ${["fleet", "updates", "repairs"].includes(r) && S.instances.some((i) => can(i, "update")) ? `<button class="icon-btn" data-a="check-all" aria-label="Check all instances now" title="Check all instances now">${ic("refresh")}</button>` : ""}
         <button class="icon-btn" data-a="theme" aria-label="Theme: ${THEME_LABEL[getTheme()]} (click to change)" title="Theme: ${THEME_LABEL[getTheme()]} (click to change)">${ic(THEME_ICON[getTheme()])}</button>
       </header>
@@ -959,6 +1188,7 @@ function renderPage() {
 function statusCell(i) {
   if (i.mode !== "direct" && !i.enrolled) return `<span class="st warn">${ic("alert", "s")}Waiting for connector</span>`;
   if (i.restarting) return `<span class="st warn">${ic("autorenew", "s")}${i.restarting.queued ? "Waiting to restart" : "Restarting"}</span>`;
+  if (i.backing_up && i.online) return `<span class="st warn">${ic("backup", "s")}${i.backing_up.queued ? "Waiting to back up" : "Backing up"}</span>`;
   if (!i.online) return `<span class="st bad">${ic("offline", "s")}Offline</span>`;
   if (i.last_error) return `<span class="st err">${ic("alert", "s")}Error</span>`;
   if (i.updating) return `<span class="st warn">${ic("update", "s")}Updating</span>`;
@@ -991,7 +1221,7 @@ function fleetPage() {
     if (grouped && i.group !== lastGroup) {
       lastGroup = i.group;
       const n = list.filter((x) => x.group === i.group).length;
-      head = `<tr class="grp"><th colspan="8" scope="rowgroup">${ic(i.group ? "folder" : "fleet", "s")}${esc(groupName(i.group) || "No group")} <span class="muted">${n}</span></th></tr>`;
+      head = `<tr class="grp"><th colspan="9" scope="rowgroup">${ic(i.group ? "folder" : "fleet", "s")}${esc(groupName(i.group) || "No group")} <span class="muted">${n}</span></th></tr>`;
     }
     return head + rowHtml(i);
   }).join("");
@@ -1011,6 +1241,7 @@ function rowHtml(i) {
       <td>${st ? esc(st.version) : "–"}</td>
       <td>${ups === null ? `<span class="muted">Unknown</span>` : ups ? `<span class="link-strong">${ups} available</span>` : `<span class="muted">Up to date</span>`}</td>
       <td>${reps === null ? `<span class="muted">–</span>` : reps ? `<span class="st err">${ic("alert", "s")}${reps}</span>` : `<span class="muted">0</span>`}</td>
+      <td class="nw">${healthCell(i)}</td>
       <td class="${i.backup_overdue ? "err-text" : ""}">${esc(backup)}</td>
       <td class="muted">${esc(MODE_LABEL[i.mode] || i.mode)}${!i.online && i.last_ok ? ` · seen ${esc(ago(i.last_ok))}` : ""}</td>
       <td><button class="icon-btn sm" data-a="row-menu" data-id="${esc(i.id)}" aria-label="Actions for ${esc(i.name)}">${ic("dots")}</button></td>
@@ -1027,12 +1258,12 @@ function fleetLayout(rows) {
     </div>
     <div class="table-wrap"><table class="dt">
       <thead><tr>
-        <th scope="col" style="width:22%">Instance</th><th scope="col" style="width:12%">Status</th>
-        <th scope="col" style="width:12%">Version</th><th scope="col" style="width:12%">Updates</th>
-        <th scope="col" style="width:9%">Repairs</th><th scope="col" style="width:12%">Last backup</th>
-        <th scope="col" style="width:14%">Connection</th><th scope="col" style="width:7%"><span hidden>Actions</span></th>
+        <th scope="col" style="width:17%">Instance</th><th scope="col" style="width:11%">Status</th>
+        <th scope="col" style="width:9%">Version</th><th scope="col" style="width:11%">Updates</th>
+        <th scope="col" style="width:7%">Repairs</th><th scope="col" style="width:18%">Health</th><th scope="col" style="width:11%">Last backup</th>
+        <th scope="col" style="width:11%">Connection</th><th scope="col" style="width:5%"><span hidden>Actions</span></th>
       </tr></thead>
-      <tbody>${rows || `<tr><td colspan="8" class="muted">No instance matches "${esc(S.filter)}".</td></tr>`}</tbody>
+      <tbody>${rows || `<tr><td colspan="9" class="muted">No instance matches "${esc(S.filter)}".</td></tr>`}</tbody>
     </table></div>
     ${sel ? `<div class="content" style="padding-top:24px">${detailCards(sel)}</div>` : ""}`;
 }
@@ -1176,6 +1407,7 @@ function infoCard(i) {
     ${row("Connection", `${esc(MODE_LABEL[i.mode] || i.mode)}${i.connector_version ? ` · connector ${esc(i.connector_version)}` : ""}${i.url ? ` · <span class="mono">${esc(i.url)}</span>` : ""}`)}
     ${row("Last checked", st ? esc(ago(st.checked_at)) : "Never")}
     ${row("Last backup", `<span class="${i.backup_overdue ? "err-text" : ""}">${backup}</span>`)}
+    ${healthSummary(i) ? row("Health", healthCell(i)) : ""}
     ${i.last_error ? row("Problem", `<span class="err-text">${esc(i.last_error)}</span>`) : ""}
     ${st && st.warnings && st.warnings.length ? row("Note", esc(st.warnings.join(" "))) : ""}
     <div class="card-actions"><span></span><div class="right">
@@ -1200,23 +1432,27 @@ function instancePage() {
   let backup = "–";
   if (st && st.backup.available) backup = st.backup.last_backup ? ago(st.backup.last_backup) : "None";
   else if (st) backup = "Not available";
-  const fact = (k, v) => `<div class="fact"><span>${k}</span>${v}</div>`;
+  const fact = (k, v) => `<div class="fact"><span class="fk">${k}</span><div>${v}</div></div>`;
   const hero = `<section class="card">
     <div class="hero"><div class="hero-main"><div class="hero-name">${esc(i.name)}</div><div class="muted">${i.group ? `${ic("folder", "xs")}${esc(groupName(i.group))} · ` : ""}${esc(subline(i))}${i.access !== "manage" ? ` · you can ${i.access === "update" ? "view and update" : "view"}` : ""}</div></div>${statusCell(i)}</div>
     <div class="facts">
       ${fact("Version", st ? esc(st.version) : "–")}
       ${fact("Updates", ups === null ? "–" : ups ? `<span class="link-strong">${ups} available</span>` : "Up to date")}
       ${fact("Repairs", reps === null ? "–" : reps ? `<span class="err-text">${reps}</span>` : "None")}
+      ${fact("Health", (() => { const h = healthSummary(i); return !h ? "–" : h.level === "ok" ? "Good" : `<span class="${h.level === "bad" ? "err-text" : "warn-text"}">${esc(h.text)}</span>`; })())}
       ${fact("Last backup", `<span class="${i.backup_overdue ? "err-text" : ""}">${esc(backup)}</span>`)}
     </div>
     <div class="card-actions"><span class="muted">${st ? `Checked ${esc(ago(st.checked_at))}` : "Not checked yet"}</span><div class="right">
       ${can(i, "update") ? `<button class="btn plain" data-a="refresh" data-id="${esc(i.id)}">Check now</button>` : ""}
       ${can(i, "update") ? `<button class="btn plain" data-a="restart" data-id="${esc(i.id)}" ${canRestartNow(i) ? "" : "disabled"}>${ic("restart", "xs")}Restart…</button>` : ""}
+      ${can(i, "update") && st && st.backup.available ? `<button class="btn plain" data-a="backup" data-id="${esc(i.id)}" ${canBackupNow(i) ? "" : "disabled"}>${ic("backup", "xs")}Back up now…</button>` : ""}
       ${i.mode !== "direct" && can(i, "manage") ? `<button class="btn plain" data-a="rekey" data-id="${esc(i.id)}">New connection key</button>` : ""}
       ${url ? `<a class="btn filled" href="${esc(url)}" target="_blank" rel="noopener">${ic("open", "xs")}Open Home Assistant</a>` : ""}
     </div></div></section>`;
-  return `<div class="content narrow">${restartBanner(i)}${hero}
+  return `<div class="content narrow">${restartBanner(i)}${backupBanner(i)}${hero}
     <div class="cards">${updatesCard(i)}${repairsCard(i)}</div>
+    <div class="cards">${healthCard(i)}${backupsCard(i)}</div>
+    <div class="cards">${logCard(i)}</div>
     <div class="cards">${systemCard(i)}${connectionCard(i)}</div>
     <div class="cards">${instanceActivityCard(i)}</div></div>`;
 }
@@ -1230,11 +1466,6 @@ function systemCard(i) {
   const st = i.status;
   if (!st) return kvCard("System", []);
   const h = st.host;
-  let disk = "";
-  if (h && h.disk_total) {
-    const pct = Math.min(100, Math.round((h.disk_used / h.disk_total) * 100));
-    disk = `${gb(h.disk_used)} of ${gb(h.disk_total)} used (${pct}%)<div class="meter ${pct >= 90 ? "high" : ""}"><span style="width:${pct}%"></span></div>`;
-  }
   const old = i.mode !== "direct" && !st.entities;
   return kvCard("System", [
     ["Home Assistant", esc(st.version)],
@@ -1243,7 +1474,6 @@ function systemCard(i) {
     ["Supervisor", esc(st.supervisor_version || "")],
     ["Machine", esc(st.machine || "")],
     ["Host name", esc((h && h.hostname) || i.hostname || "")],
-    ["Disk", disk],
     ["Location", esc(st.location_name || "")],
     ["Time zone", esc(st.time_zone || "")],
     ["Integrations", st.integrations ? String(st.integrations) : ""],
@@ -1313,6 +1543,7 @@ const SETTINGS = [
   { id: "people", icon: "account", color: "blue", title: "People", text: "Invite people, groups and rights", admin: true },
   { id: "notifications", icon: "bell", color: "orange", title: "Notifications", text: "Alerts through Home Assistant or e-mail", admin: true },
   { id: "connectors", icon: "lan", color: "green", title: "Connectors", text: "Address connectors dial, checks and backup warning", admin: true },
+  { id: "backups", icon: "backup", color: "blue", title: "Backups", text: "Copies of backups kept in HassFleet", admin: true },
   { id: "appearance", icon: "palette", color: "purple", title: "Appearance", text: "Light, dark or follow your system" },
   { id: "security", icon: "shield", color: "red", title: "Security", text: "Two-factor sign-in, passkeys, password and sessions" },
   { id: "about", icon: "info", color: "grey", title: "About", text: "Version, what's new and earlier versions" },
@@ -1325,6 +1556,7 @@ function settingsPage() {
   switch (S.settingsTab) {
     case "people": return usersPage();
     case "connectors": return connectorsSettings(s);
+    case "backups": return backupSettings(s);
     case "notifications": return notifySettings();
     case "appearance": return appearanceSettings();
     case "security": return securitySettings(s);
@@ -1356,6 +1588,21 @@ function connectorsSettings(s) {
     </div><div class="card-actions"><span></span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form></div>`;
 }
 
+function backupSettings(s) {
+  if (!isAdmin()) return "";
+  const on = S.instances.filter((i) => i.copy_backups);
+  const used = s.disk_total ? Math.round(((s.disk_total - s.disk_free) / s.disk_total) * 100) : null;
+  return `<div class="content narrow"><form class="card" id="bk-form"><h2>Backups in HassFleet</h2><div class="card-content">
+      <div class="field"><label for="kc">Copies to keep per instance</label><input id="kc" type="number" min="1" max="50" value="${esc(s.keep_copies || 3)}"><span class="hint">When there are more, the oldest copy is removed. Lowering it removes the oldest copies right away.</span></div>
+    </div>
+    <div class="kv">
+      <div class="k">Stored</div><div>${s.copies ? `${s.copies} cop${s.copies === 1 ? "y" : "ies"} · ${sizeText(s.copies_size)}` : "No copies yet"}</div>
+      ${used !== null ? `<div class="k">Free space</div><div>${sizeText(s.disk_free)} free on the disk of HassFleet<div class="meter ${used >= DISK_FULL ? "high" : ""}"><span style="width:${used}%"></span></div></div>` : ""}
+      <div class="k">Copy automatically</div><div>${on.length ? on.map((i) => `<a href="#/instance/${encodeURIComponent(i.id)}">${esc(i.name)}</a>`).join(", ") : "None yet. Switch it on in the Backups card of an instance."}</div>
+    </div>
+    <div class="card-actions"><span class="muted">A failed copy is sent as a backup notification</span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form></div>`;
+}
+
 // ---- notifications ------------------------------------------------------------------
 
 const NOTIFY_KINDS = [
@@ -1363,7 +1610,8 @@ const NOTIFY_KINDS = [
   ["integration", "An integration fails to set up", "For example a cloud integration that cannot reach its service; and when it works again."],
   ["update_result", "An update is done or did not work", "What was updated, and what was not."],
   ["updates", "New updates are available", "Once per new version."],
-  ["backup", "The last backup is too old", "Older than the backup warning under Connectors; and when a new one is made."],
+  ["backup", "Backups", "The last backup is older than the backup warning under Connectors, or a backup or copy failed; and when a new one is made."],
+  ["health", "A disk fills up or a battery runs low", "When a disk is 90% full or a battery drops to 20% or lower."],
   ["security", "Sign-in problems and account changes", "Failed sign-ins, new passkeys, password, people and rights."],
 ];
 
@@ -2015,6 +2263,19 @@ document.addEventListener("click", async (e) => {
     case "token": e.preventDefault(); if (inst) tokenDialog(inst); break;
     case "restart": if (inst) restartDialog([inst]); break;
     case "restart-many": restartDialog(S.instances.filter((i) => can(i, "update"))); break;
+    case "backup": if (inst) backupDialog([inst]); break;
+    case "backup-many": backupDialog(S.instances.filter((i) => can(i, "update") && i.status && i.status.backup.available)); break;
+    case "logs": if (inst) logDialog(inst); break;
+    case "copy-toggle": {
+      if (!inst) break;
+      const on = !inst.copy_backups;
+      if (on && !(await confirmDialog(`Keep copies of ${inst.name}'s backups?`,
+        `HassFleet copies each new backup of ${esc(inst.name)}, starting with the newest one now, and keeps ${keepText()}. A backup holds everything of that Home Assistant, including passwords: only people who may manage it can download the copies.${inst.copies_allowed ? "" : " " + esc(copiesHint(inst))}`, "Keep copies"))) break;
+      try { await api("PUT", `/api/instances/${id}/copy-backups`, { on }); toast(on ? "Copies switched on" : "Copies switched off. The copies HassFleet has stay."); }
+      catch (err) { toast(err.message); }
+      refreshAll();
+      break;
+    }
     case "skip": {
       if (!inst || !inst.status) break;
       const ids = inst.status.updates.filter((u) => !u.can_install).map((u) => u.entity_id);
@@ -2050,6 +2311,7 @@ document.addEventListener("click", async (e) => {
       else if (can(inst, "manage")) items.push({ icon: "open", label: "Open Home Assistant…", run: () => addressDialog(inst) });
       if (problems(inst)) items.push({ icon: "wrench", label: `Repairs (${problems(inst)})`, run: () => { location.hash = `#/instance/${encodeURIComponent(id)}`; } });
       if (canRestartNow(inst)) items.push({ icon: "restart", label: "Restart…", run: () => restartDialog([inst]) });
+      if (canBackupNow(inst)) items.push({ icon: "backup", label: "Back up now…", run: () => backupDialog([inst]) });
       if (can(inst, "update")) items.push({ icon: "refresh", label: "Check now", run: async () => { await api("POST", `/api/instances/${id}/refresh`).catch((err) => toast(err.message)); refreshAll(); } });
       if (can(inst, "manage")) items.push({ icon: "pencil", label: "Rename", run: async () => {
         const name = await promptDialog("Rename instance", "Name", inst.name);
@@ -2063,7 +2325,8 @@ document.addEventListener("click", async (e) => {
       } });
       if (inst.mode !== "direct" && can(inst, "manage")) items.push({ icon: "lan", label: "New connection key", run: () => openAddWizard(inst) });
       if (can(inst, "manage")) items.push({ icon: "close", label: "Remove", danger: true, run: async () => {
-        const ok = await confirmDialog(`Remove ${inst.name}?`, "HassFleet stops watching this instance and its connector is disconnected. You can add it again later with a new key.", "Remove", true);
+        const n = (inst.copies || []).length;
+        const ok = await confirmDialog(`Remove ${inst.name}?`, `HassFleet stops watching this instance and its connector is disconnected. You can add it again later with a new key.${n ? ` The ${n} backup cop${n === 1 ? "y" : "ies"} in HassFleet are deleted; download them first if you want to keep them.` : ""}`, "Remove", true);
         if (ok) { await api("DELETE", `/api/instances/${id}`).catch((err) => toast(err.message)); refreshAll(); }
       } });
       // Re-rendering replaces the button, so anchor the menu to the new one.
@@ -2093,9 +2356,23 @@ document.addEventListener("submit", async (e) => {
   if (e.target.id === "set-form") {
     e.preventDefault();
     try {
-      await api("PUT", "/api/settings", { public_address: $("#pa").value, poll_seconds: +$("#ps").value, backup_days: +$("#bd").value });
+      await api("PUT", "/api/settings", { public_address: $("#pa").value, poll_seconds: +$("#ps").value, backup_days: +$("#bd").value, keep_copies: S.settings.keep_copies });
       S.settings = await api("GET", "/api/settings");
       toast("Settings saved");
+    } catch (err) { toast(err.message); }
+  }
+  if (e.target.id === "bk-form") {
+    e.preventDefault();
+    const s = S.settings;
+    const keep = +$("#kc").value;
+    const drop = S.instances.reduce((n, i) => n + Math.max(0, (i.copies || []).length - keep), 0);
+    if (drop && !(await confirmDialog("Remove older copies?", `Keeping ${keep} per instance removes ${drop} older cop${drop === 1 ? "y" : "ies"} now.`, "Remove", true))) return;
+    try {
+      await api("PUT", "/api/settings", { public_address: s.public_address, poll_seconds: s.poll_seconds, backup_days: s.backup_days, keep_copies: keep });
+      S.settings = await api("GET", "/api/settings");
+      await loadInstances();
+      toast("Settings saved");
+      renderPage();
     } catch (err) { toast(err.message); }
   }
   if (e.target.id === "pw-form") {
@@ -2139,12 +2416,12 @@ document.addEventListener("change", (e) => {
 });
 
 // Keep the fleet fresh while the page is open.
-// Every 15 seconds, or every 3 while an instance restarts.
+// Every 15 seconds, or every 3 while an instance restarts or backs up.
 let lastPoll = Date.now();
 setInterval(() => {
   if (document.hidden || !S.me || !S.me.logged_in || !S.me.setup_done) return;
   if ($("#dialog") || $(".popmenu") || document.activeElement?.closest("form")) return;
-  if (Date.now() - lastPoll < 15000 && !S.instances.some((i) => i.restarting)) return;
+  if (Date.now() - lastPoll < 15000 && !S.instances.some((i) => i.restarting || i.backing_up || i.copying)) return;
   lastPoll = Date.now();
   refreshAll(true);
 }, 3000);

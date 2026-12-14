@@ -87,6 +87,11 @@ type BackupInfo struct {
 	Available  bool       `json:"available"`
 	Count      int        `json:"count"`
 	LastBackup *time.Time `json:"last_backup,omitempty"`
+	// Since connector 0.9.0: the backups, newest first (at most 20), whether
+	// Home Assistant is busy with one, and why the last one failed.
+	Backups    []BackupEntry `json:"backups,omitempty"`
+	Busy       bool          `json:"busy,omitempty"`
+	LastFailed string        `json:"last_failed,omitempty"`
 }
 
 // Status is everything the dashboard shows for one instance.
@@ -127,6 +132,10 @@ type Status struct {
 	// User is the name of the Home Assistant user HassFleet acts as, such as
 	// "Supervisor" for the app connector.
 	User string `json:"user,omitempty"`
+	// Since connector 0.9.0: devices, batteries and resource use, and the
+	// system log. Nil from older connectors.
+	Health *Health     `json:"health,omitempty"`
+	Log    *LogSummary `json:"log,omitempty"`
 }
 
 // FailedEntry is a configured integration that is not running because
@@ -216,9 +225,10 @@ func (c *Client) do(ctx context.Context, hc *http.Client, method, url string, bo
 }
 
 type stateObj struct {
-	EntityID   string         `json:"entity_id"`
-	State      string         `json:"state"`
-	Attributes map[string]any `json:"attributes"`
+	EntityID    string         `json:"entity_id"`
+	State       string         `json:"state"`
+	Attributes  map[string]any `json:"attributes"`
+	LastChanged time.Time      `json:"last_changed"`
 }
 
 func str(m map[string]any, k string) string {
@@ -412,6 +422,7 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 	})
 	c.deviceLinks(ctx, st.Updates)
 
+	var stats *CoreStats
 	switch {
 	case hasOS:
 		st.InstallType = "Home Assistant OS"
@@ -449,10 +460,17 @@ func (c *Client) Status(ctx context.Context) (*Status, error) {
 			st.Host = &HostInfo{Hostname: host.Data.Hostname, OS: host.Data.OS, DiskTotal: host.Data.DiskTotal, DiskUsed: host.Data.DiskUsed}
 		}
 		st.LocalURL = c.localURL(ctx)
+		stats = c.coreStats(ctx)
 	}
 
-	if err := c.wsDetails(ctx, st); err != nil {
+	if err := c.wsDetails(ctx, st, states); err != nil {
 		st.Warnings = append(st.Warnings, "Repairs and backups unavailable: "+err.Error())
+	}
+	if stats != nil {
+		if st.Health == nil {
+			st.Health = &Health{}
+		}
+		st.Health.Stats = stats
 	}
 	return st, nil
 }
@@ -557,7 +575,7 @@ func (c *Client) dialWS(ctx context.Context) (*wsConn, error) {
 	return &wsConn{c: conn}, nil
 }
 
-func (c *Client) wsDetails(ctx context.Context, st *Status) error {
+func (c *Client) wsDetails(ctx context.Context, st *Status, states []stateObj) error {
 	ws, err := c.dialWS(ctx)
 	if err != nil {
 		return err
@@ -661,10 +679,11 @@ func (c *Client) wsDetails(ctx context.Context, st *Status) error {
 		sort.Slice(st.FailedEntries, func(i, j int) bool { return st.FailedEntries[i].Title < st.FailedEntries[j].Title })
 	}
 
-	if len(st.Issues) > 0 || len(st.FailedEntries) > 0 {
-		var raw []logRecord
-		if err := ws.call(map[string]any{"type": "system_log/list"}, &raw); err == nil {
-			st.LogsRead = true
+	var raw []logRecord
+	if err := ws.call(map[string]any{"type": "system_log/list"}, &raw); err == nil {
+		st.LogsRead = true
+		st.Log = summarizeLogs(raw)
+		if len(st.Issues) > 0 || len(st.FailedEntries) > 0 {
 			for i := range st.Issues {
 				st.Issues[i].Logs = matchLogs(raw, st.Issues[i].Domain, "")
 			}
@@ -686,20 +705,24 @@ func (c *Client) wsDetails(ctx context.Context, st *Status) error {
 		st.RemoteURL = "https://" + cloud.RemoteDomain
 	}
 
-	var bi struct {
-		Backups []struct {
-			Date time.Time `json:"date"`
-		} `json:"backups"`
-	}
-	if err := ws.call(map[string]any{"type": "backup/info"}, &bi); err == nil {
+	if bi, err := readBackupInfo(ws); err == nil {
+		list := bi.entries()
 		st.Backup.Available = true
-		st.Backup.Count = len(bi.Backups)
-		for _, b := range bi.Backups {
-			d := b.Date
-			if st.Backup.LastBackup == nil || d.After(*st.Backup.LastBackup) {
-				st.Backup.LastBackup = &d
-			}
+		st.Backup.Count = len(list)
+		if len(list) > 0 {
+			d := list[0].Date
+			st.Backup.LastBackup = &d
 		}
+		if len(list) > 20 {
+			list = list[:20]
+		}
+		st.Backup.Backups = list
+		st.Backup.Busy = bi.State != "" && bi.State != "idle"
+		st.Backup.LastFailed = bi.lastFailure()
+	}
+
+	if h, err := deviceHealth(ws, states); err == nil {
+		st.Health = h
 	}
 	return nil
 }
@@ -877,19 +900,7 @@ func matchLogs(raw []logRecord, domain, title string) []LogEntry {
 		if !match {
 			continue
 		}
-		sec := int64(r.Timestamp)
-		e := LogEntry{
-			Level: r.Level, Logger: r.Name, Message: clip(msg, 2000), Source: src,
-			Time:  time.Unix(sec, int64((r.Timestamp-float64(sec))*1e9)).UTC(),
-			Count: r.Count,
-		}
-		if ex := strings.TrimSpace(r.Exception); ex != "" {
-			// The end of a traceback says what went wrong.
-			if len(ex) > 3000 {
-				ex = "…" + ex[len(ex)-3000:]
-			}
-			e.Exception = ex
-		}
+		e := logEntry(r, 2000, 3000)
 		out = append(out, e)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })

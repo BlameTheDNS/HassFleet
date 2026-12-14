@@ -38,6 +38,14 @@ const (
 	// Since connector 0.8.0: restart Home Assistant (also in safe mode) or
 	// reboot the machine; Request.Restart says which.
 	OpRestart = "restart"
+	// Since connector 0.9.0: read the system log; make a backup and wait
+	// for it (Request.BackupKind); and send a backup as Home Assistant
+	// stores it (Request.BackupID and Agent). A download is answered with a
+	// Response and then the backup's bytes on the same stream; the connector
+	// only sends backups when its owner switched that on.
+	OpLogs           = "logs"
+	OpBackup         = "backup"
+	OpBackupDownload = "backup_download"
 )
 
 // Hello is the first message a connector sends after the TLS handshake.
@@ -51,6 +59,9 @@ type Hello struct {
 	Token      string `json:"token,omitempty"`
 	Hostname   string `json:"hostname,omitempty"`
 	Mode       string `json:"mode,omitempty"` // "app" or "docker"
+	// BackupCopies is set when the connector's owner allows HassFleet to
+	// copy backups (since 0.9.0).
+	BackupCopies bool `json:"backup_copies,omitempty"`
 }
 
 // Welcome is the manager's answer to Hello.
@@ -71,6 +82,10 @@ type Request struct {
 	Title     string   `json:"title,omitempty"`
 	Message   string   `json:"message,omitempty"`
 	Restart   string   `json:"restart,omitempty"` // OpRestart: core, safe_mode or host
+	// OpBackup: auto or core. OpBackupDownload: which backup, from where.
+	BackupKind string `json:"backup_kind,omitempty"`
+	BackupID   string `json:"backup_id,omitempty"`
+	Agent      string `json:"agent,omitempty"`
 }
 
 // Response answers one Request.
@@ -80,6 +95,10 @@ type Response struct {
 	Status *ha.Status `json:"status,omitempty"`
 	// OpNotifyServices
 	Services []string `json:"services,omitempty"`
+	// OpLogs
+	Logs []ha.LogEntry `json:"logs,omitempty"`
+	// OpBackup: the backup that was made.
+	Backup *ha.BackupEntry `json:"backup,omitempty"`
 }
 
 // Write sends v as one length-prefixed JSON frame.

@@ -40,6 +40,8 @@ type Instance struct {
 	// OpenURL is the address people use to open this Home Assistant, set
 	// by hand when HassFleet cannot tell.
 	OpenURL string `json:"open_url,omitempty"`
+	// CopyBackups keeps a copy of each new backup in HassFleet.
+	CopyBackups bool `json:"copy_backups,omitempty"`
 }
 
 // Data is everything persisted in hassfleet.json.
@@ -52,6 +54,7 @@ type Data struct {
 	PublicAddress string          `json:"public_address,omitempty"`
 	PollSeconds   int             `json:"poll_seconds"`
 	BackupDays    int             `json:"backup_days"`
+	KeepCopies    int             `json:"keep_copies"`
 	Notify        *NotifySettings `json:"notify,omitempty"`
 	Instances     []*Instance     `json:"instances"`
 	Groups        []*Group        `json:"groups,omitempty"`
@@ -80,6 +83,9 @@ func openStore(dir string) (*Store, error) {
 	}
 	if s.d.BackupDays == 0 {
 		s.d.BackupDays = 7
+	}
+	if s.d.KeepCopies == 0 {
+		s.d.KeepCopies = 3
 	}
 	// 0.2.0 moved the single admin into the user list; it sets up
 	// two-factor sign-in at its next login.

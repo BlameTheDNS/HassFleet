@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,6 +62,10 @@ func (m *Manager) serveHTTP() error {
 }
 
 // Handler returns the dashboard and API handler.
+// staticTag changes each time HassFleet starts, so a new program never
+// serves files the browser kept from the one before.
+var staticTag = strconv.FormatInt(time.Now().UnixNano(), 36)
+
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
@@ -69,6 +74,10 @@ func (m *Manager) Handler() http.Handler {
 		if r.URL.Path != "/" && !strings.Contains(r.URL.Path, ".") {
 			r.URL.Path = "/"
 		}
+		// The browser checks with HassFleet before it uses a stored copy, so
+		// the page is never older than the running program.
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", `"`+staticTag+r.URL.Path+`"`)
 		files.ServeHTTP(w, r)
 	})
 
@@ -122,6 +131,11 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/instances/{id}/token", m.guard(m.apiInstanceToken))
 	mux.HandleFunc("POST /api/instances/{id}/restart", m.guard(m.apiRestart))
 	mux.HandleFunc("POST /api/restart", m.guard(m.apiRestartMany))
+	mux.HandleFunc("POST /api/instances/{id}/backup", m.guard(m.apiBackup))
+	mux.HandleFunc("POST /api/backup", m.guard(m.apiBackupMany))
+	mux.HandleFunc("PUT /api/instances/{id}/copy-backups", m.guard(m.apiCopyBackups))
+	mux.HandleFunc("GET /api/instances/{id}/copies/{backup}", m.guard(m.apiDownloadCopy))
+	mux.HandleFunc("GET /api/instances/{id}/logs", m.guard(m.apiLogs))
 	mux.HandleFunc("DELETE /api/instances/{id}", m.guard(m.apiDeleteInstance))
 	mux.HandleFunc("POST /api/instances/{id}/key", m.guard(m.apiNewKey))
 	mux.HandleFunc("POST /api/instances/{id}/refresh", m.guard(m.apiRefresh))
@@ -297,7 +311,20 @@ func (m *Manager) apiGetSettings(w http.ResponseWriter, r *http.Request) {
 			out["public_address"] = d.PublicAddress
 			out["poll_seconds"] = d.PollSeconds
 			out["backup_days"] = d.BackupDays
+			out["keep_copies"] = d.KeepCopies
 		})
+		count, size := 0, int64(0)
+		m.mu.Lock()
+		for _, list := range m.copies {
+			for _, c := range list {
+				count, size = count+1, size+c.Size
+			}
+		}
+		m.mu.Unlock()
+		out["copies"], out["copies_size"] = count, size
+		if free, total, err := diskSpace(m.cfg.DataDir); err == nil {
+			out["disk_free"], out["disk_total"] = free, total
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -307,6 +334,7 @@ func (m *Manager) apiPutSettings(w http.ResponseWriter, r *http.Request) {
 		PublicAddress string `json:"public_address"`
 		PollSeconds   int    `json:"poll_seconds"`
 		BackupDays    int    `json:"backup_days"`
+		KeepCopies    int    `json:"keep_copies"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -325,11 +353,19 @@ func (m *Manager) apiPutSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "backup warning must be between 1 and 90 days")
 		return
 	}
+	if req.KeepCopies == 0 {
+		req.KeepCopies = m.keepCopies()
+	}
+	if req.KeepCopies < 1 || req.KeepCopies > maxKeepCopies {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("keep between 1 and %d backup copies per instance", maxKeepCopies))
+		return
+	}
 	_ = m.store.Update(func(d *Data) error {
-		d.PublicAddress, d.PollSeconds, d.BackupDays = addr, req.PollSeconds, req.BackupDays
+		d.PublicAddress, d.PollSeconds, d.BackupDays, d.KeepCopies = addr, req.PollSeconds, req.BackupDays, req.KeepCopies
 		return nil
 	})
-	m.audit(r, "info", "", fmt.Sprintf("Settings changed: connector address %s, check every %ds, backup warning after %d days", addr, req.PollSeconds, req.BackupDays))
+	m.pruneCopies(req.KeepCopies)
+	m.audit(r, "info", "", fmt.Sprintf("Settings changed: connector address %s, check every %ds, backup warning after %d days, keep %d backup copies", addr, req.PollSeconds, req.BackupDays, req.KeepCopies))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -376,6 +412,11 @@ type instanceView struct {
 	LastError        string       `json:"last_error,omitempty"`
 	Updating         bool         `json:"updating"`
 	Restarting       *restartView `json:"restarting,omitempty"`
+	BackingUp        *backupView  `json:"backing_up,omitempty"`
+	Copying          bool         `json:"copying,omitempty"`
+	CopyBackups      bool         `json:"copy_backups"`
+	CopiesAllowed    bool         `json:"copies_allowed"` // the connector's owner allows copies
+	Copies           []Copy       `json:"copies"`
 	ConnectorVersion string       `json:"connector_version,omitempty"`
 	Hostname         string       `json:"hostname,omitempty"`
 	Remote           string       `json:"remote,omitempty"`
@@ -386,9 +427,11 @@ type instanceView struct {
 }
 
 func (m *Manager) view(in Instance, backupDays, level int) instanceView {
-	v := instanceView{ID: in.ID, Name: in.Name, Mode: in.Mode, Enrolled: in.Enrolled, URL: in.URL, OpenURL: in.OpenURL, Group: in.Group, Access: levelName[level]}
+	v := instanceView{ID: in.ID, Name: in.Name, Mode: in.Mode, Enrolled: in.Enrolled, URL: in.URL, OpenURL: in.OpenURL, Group: in.Group, Access: levelName[level],
+		CopyBackups: in.CopyBackups, CopiesAllowed: in.Mode == "direct"}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	v.Copies = append([]Copy{}, m.copies[in.ID]...)
 	l := m.live[in.ID]
 	if l == nil {
 		return v
@@ -410,6 +453,13 @@ func (m *Manager) view(in Instance, backupDays, level int) instanceView {
 	v.Updating = !l.updating.IsZero()
 	if !l.restartAt.IsZero() || l.restartQueued {
 		v.Restarting = &restartView{Kind: l.restartKind, Since: l.restartAt, Queued: l.restartQueued}
+	}
+	if !l.backupAt.IsZero() || l.backupQueued {
+		v.BackingUp = &backupView{Kind: l.backupKind, Since: l.backupAt, Queued: l.backupQueued, Copy: l.backupCopy}
+	}
+	v.Copying = l.copying != ""
+	if in.Mode != "direct" {
+		v.CopiesAllowed = l.backupCopies
 	}
 	v.ConnectorVersion, v.Hostname, v.Remote = l.connectorVersion, l.hostname, l.remote
 	if s := l.status; s != nil && s.Backup.Available {
@@ -698,6 +748,7 @@ func (m *Manager) apiDeleteInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	delete(m.live, id)
 	m.mu.Unlock()
+	m.removeCopies(id)
 	u := currentUser(r)
 	m.addEvent(Event{Level: "info", Instance: name, InstID: id, Text: "Instance removed", User: u.Name, IP: clientIP(r)})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

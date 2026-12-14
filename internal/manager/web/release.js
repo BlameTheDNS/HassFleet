@@ -2,6 +2,16 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.9.0",
+    notes: [
+      "Health on every instance: disk, memory and processor use, devices that do not respond and batteries that run low. Fleet has a Health column, and you can get a notification when a disk fills up or a battery runs low.",
+      "Log: the errors and warnings Home Assistant logged since it started, with Show all for every line.",
+      "Back up now… on an instance, or for several at once from the backup button at the top of Fleet.",
+      "HassFleet can keep copies of backups off the instance: switch it on in an instance's Backups card, and choose how many to keep under Settings › Backups. For instances with a connector, first turn on Allow backup copies in the connector's configuration there.",
+      "Update the connectors to 0.9.0 for health, log and backups on instances that use a connector.",
+    ],
+  },
+  {
     version: "0.8.0",
     notes: [
       "Restart from HassFleet: Restart… in the ⋮ menu and on the instance page restarts Home Assistant, restarts it in safe mode, or reboots the machine (Home Assistant OS and Supervised).",

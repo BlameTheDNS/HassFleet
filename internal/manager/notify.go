@@ -32,9 +32,10 @@ const (
 	kindUpdateDone  = "update_result" // an update finished or did not work
 	kindBackup      = "backup"        // last backup became too old
 	kindSecurity    = "security"      // sign-in and account changes
+	kindHealth      = "health"        // disk almost full, batteries low
 )
 
-var notifyKinds = []string{kindOffline, kindIntegration, kindUpdates, kindUpdateDone, kindBackup, kindSecurity}
+var notifyKinds = []string{kindOffline, kindIntegration, kindUpdates, kindUpdateDone, kindBackup, kindHealth, kindSecurity}
 
 // NotifySettings is stored in hassfleet.json.
 type NotifySettings struct {
@@ -57,7 +58,7 @@ type NotifySettings struct {
 
 func defaultNotify() *NotifySettings {
 	return &NotifySettings{
-		Kinds:          map[string]bool{kindOffline: true, kindIntegration: true, kindUpdateDone: true, kindBackup: true, kindSecurity: true},
+		Kinds:          map[string]bool{kindOffline: true, kindIntegration: true, kindUpdateDone: true, kindBackup: true, kindHealth: true, kindSecurity: true},
 		OfflineMinutes: 5, MailPort: 587, MailSecurity: "starttls",
 	}
 }
@@ -596,4 +597,53 @@ func backupChange(old, cur *ha.Status, days int, now time.Time) (was, is, known 
 	was, k1 := overdue(old)
 	is, k2 := overdue(cur)
 	return was, is, k1 && k2
+}
+
+// diskFull is the share of the disk in use, in percent, from which
+// HassFleet warns.
+const diskFull = 90
+
+func diskPercent(s *ha.Status) (int, bool) {
+	if s == nil || s.Host == nil || s.Host.DiskTotal <= 0 {
+		return 0, false
+	}
+	return int(s.Host.DiskUsed / s.Host.DiskTotal * 100), true
+}
+
+// healthChanges reports a disk that fills up or has room again, and
+// batteries that ran low since the last status.
+func healthChanges(old, cur *ha.Status, name, id string) []Event {
+	var out []Event
+	if was, ok1 := diskPercent(old); ok1 {
+		if now, ok2 := diskPercent(cur); ok2 {
+			switch {
+			case was < diskFull && now >= diskFull:
+				out = append(out, Event{Level: "warning", Instance: name, InstID: id, Kind: kindHealth,
+					Text: fmt.Sprintf("Disk almost full: %d%% used, %.1f GB free", now, cur.Host.DiskTotal-cur.Host.DiskUsed)})
+			case was >= diskFull && now < diskFull:
+				out = append(out, Event{Level: "info", Instance: name, InstID: id, Kind: kindHealth,
+					Text: fmt.Sprintf("Disk has room again: %d%% used", now)})
+			}
+		}
+	}
+	if old != nil && old.Health != nil && cur != nil && cur.Health != nil && old.Health.LowBattery != nil {
+		was := map[string]bool{}
+		for _, b := range old.Health.LowBattery {
+			was[b.Name] = true
+		}
+		var low []string
+		for _, b := range cur.Health.LowBattery {
+			if !was[b.Name] {
+				if b.Level >= 0 {
+					low = append(low, fmt.Sprintf("%s (%d%%)", b.Name, b.Level))
+				} else {
+					low = append(low, b.Name)
+				}
+			}
+		}
+		if len(low) > 0 {
+			out = append(out, Event{Level: "warning", Instance: name, InstID: id, Kind: kindHealth, Text: "Battery low: " + joinNames(low)})
+		}
+	}
+	return out
 }

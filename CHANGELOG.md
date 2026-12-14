@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0
+
+- Health: a new card on the instance page with disk use (HA OS and Supervised), memory and processor use of Home Assistant (connector app, from the Supervisor's `/core/stats`), devices whose entities are all unavailable (with integration and since when), and batteries at 20% or lower (one per device). Fleet gets a Health column and the instance page a Health fact.
+- New notification kind "A disk fills up or a battery runs low" (on by default): at 90% disk, when there is room again, and when a battery drops to 20% or lower.
+- Log: a card with the number of errors and warnings in Home Assistant's system log since it started and the three most recent; Show all opens every entry with source and traceback, and Copy. New `GET /api/instances/{id}/logs` (view rights).
+- Back up now…: like the automatic backups (`backup/generate_with_automatic_settings`) or Home Assistant only, per instance or for several one at a time from the backup button at the top of Fleet (update rights). HassFleet waits until it is done and records the result, with the reason when Home Assistant reports a failure.
+- Backup copies in HassFleet: per instance switch (manage rights) to copy every new backup to the manager's `/data/backups`, keep the newest N (Settings › Backups, default 3), download (manage rights, in the activity log). A failed copy is a backup notification and is retried after 6 hours. Removing an instance deletes its copies.
+- The connector sends a backup only when its owner turned on the new option Allow backup copies (`backup_copies`, or `HASSFLEET_BACKUP_COPIES=true` for Docker). The manager cannot switch it on.
+- The connector app's `hassio_role` is now `homeassistant`, which adds read access to `/core/stats` for memory and processor use.
+- New connector requests `logs`, `backup` and `backup_download`. Needs connector 0.9.0.
+- Fix: the values in the top card of an instance had the small grey style of their labels.
+- The dashboard's files are checked again on every use, so a new version shows without clearing the browser's cache.
+
 ## 0.8.0
 
 - Restart: ⋮ › Restart… and Restart… on the instance page open a window with Restart Home Assistant, Restart in safe mode and Reboot the machine (only on Home Assistant OS and Supervised), followed by a confirmation. Needs update rights.

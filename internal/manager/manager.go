@@ -65,6 +65,18 @@ type live struct {
 	restartAt      time.Time
 	restartSawDown bool
 	restartQueued  bool
+
+	// A backup: which kind, when it started (zero when none runs), whether
+	// it waits for its turn, and whether it is copied after. backupCopies
+	// tells whether the connector's owner allows copies.
+	backupKind   string
+	backupAt     time.Time
+	backupQueued bool
+	backupCopy   bool
+	backupCopies bool
+	// The backup being copied into HassFleet, and when copies failed.
+	copying    string
+	copyFailed map[string]time.Time
 }
 
 const updateGrace = 15 * time.Second
@@ -156,6 +168,7 @@ type Manager struct {
 	mu     sync.Mutex
 	live   map[string]*live
 	events []Event
+	copies map[string][]Copy // backup copies per instance, newest first
 
 	sessions  *sessions
 	notifier  notifier
@@ -180,6 +193,7 @@ func New(cfg Config) (*Manager, error) {
 	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "events.json")); err == nil {
 		_ = json.Unmarshal(raw, &m.events)
 	}
+	m.loadCopies()
 	m.dummyHash, _ = bcrypt.GenerateFromPassword([]byte(randomToken(16)), bcryptCost)
 	noUsers := false
 	st.View(func(d *Data) { noUsers = len(d.Users) == 0 })
@@ -300,7 +314,7 @@ func (m *Manager) handleConnector(conn net.Conn) {
 	l := m.getLive(hello.InstanceID)
 	old := l.sess
 	l.sess, l.since, l.remote = sess, time.Now().UTC(), remote
-	l.connectorVersion, l.hostname = hello.Version, hello.Hostname
+	l.connectorVersion, l.hostname, l.backupCopies = hello.Version, hello.Hostname, hello.BackupCopies
 	m.mu.Unlock()
 	if old != nil {
 		old.Close()
@@ -484,7 +498,9 @@ func (m *Manager) refresh(id string) {
 				events = append(events, Event{Level: "info", Instance: in.Name, InstID: id, Text: "A new backup was made", Kind: kindBackup})
 			}
 		}
+		events = append(events, healthChanges(l.status, st, in.Name, id)...)
 		l.status, l.lastOK, l.lastError = st, time.Now().UTC(), ""
+		m.autoCopy(in, l)
 		if done, ok, failed := l.updateProgress(st, time.Now()); done {
 			l.updating, l.updFrom, l.updChecks = time.Time{}, nil, 0
 			if len(ok) > 0 {

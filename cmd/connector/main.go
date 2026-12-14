@@ -7,6 +7,7 @@
 //	HASSFLEET_KEY  connection key from the manager's Add instance wizard
 //	HA_URL         Home Assistant URL, e.g. http://192.168.1.10:8123
 //	HA_TOKEN       long-lived access token of an admin user
+//	HASSFLEET_BACKUP_COPIES  "true" lets HassFleet keep copies of backups
 package main
 
 import (
@@ -36,12 +37,19 @@ func main() {
 		dataDir = "/data"
 	}
 	keyText := os.Getenv("HASSFLEET_KEY")
+	copies := os.Getenv("HASSFLEET_BACKUP_COPIES") == "true"
 	if raw, err := os.ReadFile(filepath.Join(dataDir, "options.json")); err == nil {
 		var opts struct {
 			ConnectionKey string `json:"connection_key"`
+			BackupCopies  *bool  `json:"backup_copies"`
 		}
-		if json.Unmarshal(raw, &opts) == nil && opts.ConnectionKey != "" {
-			keyText = opts.ConnectionKey
+		if json.Unmarshal(raw, &opts) == nil {
+			if opts.ConnectionKey != "" {
+				keyText = opts.ConnectionKey
+			}
+			if opts.BackupCopies != nil {
+				copies = *opts.BackupCopies
+			}
 		}
 	}
 	if keyText == "" {
@@ -52,7 +60,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	c := &connector.Connector{Key: key, Version: version, StatePath: filepath.Join(dataDir, "hassfleet-state.json")}
+	c := &connector.Connector{Key: key, Version: version, StatePath: filepath.Join(dataDir, "hassfleet-state.json"), AllowBackupCopies: copies}
+	if copies {
+		log.Printf("HassFleet may keep copies of backups")
+	}
 	if tok := os.Getenv("SUPERVISOR_TOKEN"); tok != "" {
 		c.Mode = "app"
 		c.Client = ha.New("http://supervisor/core", tok)
