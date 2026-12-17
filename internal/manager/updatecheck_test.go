@@ -4,10 +4,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/connector"
-	"github.com/MiranoVerhoef/HassFleet/internal/enroll"
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
-	"github.com/MiranoVerhoef/HassFleet/internal/hatest"
+	"github.com/BlameTheDNS/HassFleet/internal/connector"
+	"github.com/BlameTheDNS/HassFleet/internal/enroll"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/hatest"
 )
 
 func TestCheckUpdatesThroughConnector(t *testing.T) {

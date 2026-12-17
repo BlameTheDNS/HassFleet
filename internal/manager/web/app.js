@@ -1,7 +1,7 @@
 /* HassFleet dashboard. Plain JavaScript, no build step. */
 "use strict";
 
-const REPO_URL = "https://github.com/MiranoVerhoef/HassFleet";
+const REPO_URL = "https://github.com/BlameTheDNS/HassFleet";
 const ADD_REPO_LINK = "https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=" + encodeURIComponent(REPO_URL);
 
 // Material Design Icons (the set Home Assistant uses).
@@ -896,7 +896,7 @@ function startWizard(opts) {
     } else {
       const compose = `services:
   hassfleet-connector:
-    image: ghcr.io/miranoverhoef/hassfleet-connector:latest
+    image: ghcr.io/blamethedns/hassfleet-connector:latest
     restart: unless-stopped
     environment:
       HASSFLEET_KEY: "${W.key}"
@@ -1746,7 +1746,7 @@ function securitySettings(s) {
 
 // ---- what's new and about --------------------------------------------------------------
 
-const REPO = "https://github.com/MiranoVerhoef/HassFleet";
+const REPO = "https://github.com/BlameTheDNS/HassFleet";
 const vparts = (v) => String(v).split(".").map((n) => parseInt(n, 10) || 0);
 function vcmp(a, b) {
   const x = vparts(a), y = vparts(b);

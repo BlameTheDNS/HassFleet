@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
-	"github.com/MiranoVerhoef/HassFleet/internal/hatest"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/hatest"
 )
 
 func TestHealthAndLog(t *testing.T) {

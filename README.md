@@ -24,7 +24,7 @@ Pick one.
 ```yaml
 services:
   hassfleet:
-    image: ghcr.io/miranoverhoef/hassfleet:latest
+    image: ghcr.io/blamethedns/hassfleet:latest
     restart: unless-stopped
     ports:
       - "8080:8080"   # dashboard (keep on your LAN or behind a reverse proxy)
@@ -35,7 +35,7 @@ services:
 
 **As an app on one main Home Assistant**: add this repository to the app
 store (Settings › Apps › App store › ⋮ › Repositories, add
-`https://github.com/MiranoVerhoef/HassFleet`) and install **HassFleet**.
+`https://github.com/BlameTheDNS/HassFleet`) and install **HassFleet**.
 
 Open the dashboard and follow the guided setup: create the admin account, set
 up two-factor sign-in, set the address connectors use, and add your first
@@ -166,7 +166,7 @@ HASSFLEET_DATA=./data/c HASSFLEET_KEY=hfk1_... HA_URL=http://ha:8123 HA_TOKEN=..
 ```
 
 The tunnel design (connectors dialling out over TLS, one multiplexed link,
-one-time enrollment) follows [Zoraxy-Relay](https://github.com/MiranoVerhoef/Zoraxy-Relay).
+one-time enrollment) follows [Zoraxy-Relay](https://github.com/BlameTheDNS/Zoraxy-Relay).
 
 Not affiliated with Home Assistant or Nabu Casa.
 

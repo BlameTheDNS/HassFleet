@@ -13,7 +13,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/manager"
+	"github.com/BlameTheDNS/HassFleet/internal/manager"
 )
 
 var version = "dev"

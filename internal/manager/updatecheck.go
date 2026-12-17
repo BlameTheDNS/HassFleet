@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
-	"github.com/MiranoVerhoef/HassFleet/internal/proto"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/proto"
 )
 
 // errOldConnector is returned when the connector predates the check.
