@@ -13,7 +13,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
 )
 
 // ProtocolVersion is bumped when messages change incompatibly.

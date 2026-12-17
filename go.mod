@@ -1,4 +1,4 @@
-module github.com/MiranoVerhoef/HassFleet
+module github.com/BlameTheDNS/HassFleet
 
 go 1.26.0
 

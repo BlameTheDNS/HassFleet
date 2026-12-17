@@ -7,7 +7,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/hatest"
+	"github.com/BlameTheDNS/HassFleet/internal/hatest"
 )
 
 func main() {

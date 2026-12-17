@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
-	"github.com/MiranoVerhoef/HassFleet/internal/proto"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/proto"
 )
 
 // How long a restart may take before HassFleet calls it failed, and how

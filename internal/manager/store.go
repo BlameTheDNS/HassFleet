@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/enroll"
+	"github.com/BlameTheDNS/HassFleet/internal/enroll"
 )
 
 // Instance is one Home Assistant the manager looks after.

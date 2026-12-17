@@ -1,9 +1,9 @@
 name: HassFleet
-version: "0.9.0"
+version: "0.9.1"
 slug: hassfleet
 description: Manage all your Home Assistant instances from one screen. Run this on one main instance.
-url: https://github.com/MiranoVerhoef/HassFleet
-image: ghcr.io/miranoverhoef/hassfleet
+url: https://github.com/BlameTheDNS/HassFleet
+image: ghcr.io/blamethedns/hassfleet
 arch:
   - aarch64
   - amd64

@@ -17,9 +17,9 @@ import (
 
 	"github.com/hashicorp/yamux"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/enroll"
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
-	"github.com/MiranoVerhoef/HassFleet/internal/proto"
+	"github.com/BlameTheDNS/HassFleet/internal/enroll"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/proto"
 )
 
 // ErrKeyRejected means the connection key itself was refused; retrying with

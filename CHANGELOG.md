@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- HassFleet moved to `https://github.com/BlameTheDNS/HassFleet`. GitHub forwards the old address, so app store repositories added with it keep working; you can replace it with the new one at any time.
+- Images are now published as `ghcr.io/blamethedns/hassfleet` and `ghcr.io/blamethedns/hassfleet-connector`. The apps switch by themselves on update. Docker Compose users change the `image:` line; the old `ghcr.io/miranoverhoef/...` images stay at 0.9.0.
+- Go module path is now `github.com/BlameTheDNS/HassFleet`.
+- No other changes; connectors on 0.9.0 keep working with manager 0.9.1.
+
 ## 0.9.0
 
 - Health: a new card on the instance page with disk use (HA OS and Supervised), memory and processor use of Home Assistant (connector app, from the Supervisor's `/core/stats`), devices whose entities are all unavailable (with integration and since when), and batteries at 20% or lower (one per device). Fleet gets a Health column and the instance page a Health fact.

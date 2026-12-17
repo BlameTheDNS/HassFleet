@@ -2,6 +2,13 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.9.1",
+    notes: [
+      "HassFleet moved to github.com/BlameTheDNS/HassFleet. The old address still forwards there, so the apps keep updating from the app store.",
+      "Using Docker? Change the image to ghcr.io/blamethedns/hassfleet (and ghcr.io/blamethedns/hassfleet-connector for connectors). New versions are no longer published under the old name.",
+    ],
+  },
+  {
     version: "0.9.0",
     notes: [
       "Health on every instance: disk, memory and processor use, devices that do not respond and batteries that run low. Fleet has a Health column, and you can get a notification when a disk fills up or a battery runs low.",

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MiranoVerhoef/HassFleet/internal/ha"
+	"github.com/BlameTheDNS/HassFleet/internal/ha"
 )
 
 func TestUpdateProgress(t *testing.T) {
