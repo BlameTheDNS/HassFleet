@@ -106,6 +106,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST /api/setup/finish", m.admin(m.apiSetupFinish))
 	mux.HandleFunc("GET /api/settings", m.guard(m.apiGetSettings))
 	mux.HandleFunc("PUT /api/settings", m.admin(m.apiPutSettings))
+	mux.HandleFunc("PUT /api/settings/open", m.admin(m.apiOpenDomain))
 	mux.HandleFunc("POST /api/self-backup", m.admin(m.apiSelfBackup))
 	mux.HandleFunc("GET /api/notify", m.admin(m.apiGetNotify))
 	mux.HandleFunc("PUT /api/notify", m.admin(m.apiPutNotify))
@@ -141,12 +142,15 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{id}/copies/{backup}", m.guard(m.apiDownloadCopy))
 	mux.HandleFunc("GET /api/instances/{id}/logs", m.guard(m.apiLogs))
 	mux.HandleFunc("GET /api/instances/{id}/history", m.guard(m.apiHistory))
+	mux.HandleFunc("POST /api/instances/{id}/open", m.guard(m.apiOpen))
+	mux.HandleFunc("PUT /api/instances/{id}/open", m.guard(m.apiOpenSwitch))
+	mux.HandleFunc("DELETE /api/instances/{id}/open", m.guard(m.apiOpenClose))
 	mux.HandleFunc("DELETE /api/instances/{id}", m.guard(m.apiDeleteInstance))
 	mux.HandleFunc("POST /api/instances/{id}/key", m.guard(m.apiNewKey))
 	mux.HandleFunc("POST /api/instances/{id}/refresh", m.guard(m.apiRefresh))
 	mux.HandleFunc("POST /api/instances/{id}/install", m.guard(m.apiInstall))
 
-	return securityHeaders(mux)
+	return m.byHost(securityHeaders(mux))
 }
 
 // securityHeaders adds browser protections to every response.
@@ -318,6 +322,10 @@ func (m *Manager) apiGetSettings(w http.ResponseWriter, r *http.Request) {
 			out["backup_days"] = d.BackupDays
 			out["keep_copies"] = d.KeepCopies
 			out["self_backup_at"] = d.SelfBackupAt
+			out["open_domain"] = d.OpenDomain
+			if d.OpenDomain != "" {
+				out["open_test"] = openAddress(d.OpenDomain, openTestName) + openPath + "test"
+			}
 		})
 		count, size := 0, int64(0)
 		m.mu.Lock()
@@ -428,6 +436,7 @@ type instanceView struct {
 	Remote           string       `json:"remote,omitempty"`
 	Status           *ha.Status   `json:"status,omitempty"`
 	BackupOverdue    bool         `json:"backup_overdue"`
+	Open             *openView    `json:"open,omitempty"` // for people who may manage it
 	Group            string       `json:"group,omitempty"`
 	Access           string       `json:"access"` // the caller's level: view, update, manage
 }
@@ -439,6 +448,9 @@ func (m *Manager) view(in Instance, backupDays, level int) instanceView {
 	defer m.mu.Unlock()
 	v.Copies = append([]Copy{}, m.copies[in.ID]...)
 	l := m.live[in.ID]
+	if level >= lvlManage && in.Mode != "direct" {
+		v.Open = m.openViewOf(in, l != nil && l.sess != nil && l.opening)
+	}
 	if l == nil {
 		return v
 	}

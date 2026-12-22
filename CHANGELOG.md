@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.0
+
+- Open Home Assistant through HassFleet: people with manage rights open an instance's own web interface over the connector's connection, also when the instance cannot be reached from outside. They still log in to Home Assistant itself. For instances with a connector; off by default.
+- Every instance opens at its own name below a domain you set under Settings › Connectors (`julian.ha.example.com`). It needs a wildcard DNS record and a reverse proxy with a wildcard certificate that sends `*.ha.example.com` to the dashboard; Test shows whether it leads to HassFleet. The README has the steps.
+- The instance's owner has to allow it: new connector option Allow opening from HassFleet (`allow_opening`, or `HASSFLEET_ALLOW_OPENING=true` for Docker). The manager cannot switch it on.
+- New card on the instance page: the switch, the address, who has it open now, Open and Close all. Also Open through HassFleet in the ⋮ menu, and the Open Home Assistant button uses it when HassFleet knows no address of the instance.
+- An open instance closes right away, running websockets included, on Close all, on logging out of HassFleet, on a password change, and when someone loses the manage right or the switch goes off. It also ends after 30 minutes without use and after 12 hours.
+- The connector refuses to open a Home Assistant that lets its address log in without a password (`trusted_networks`), and removes headers that say where the browser is. HassFleet keeps its own cookies away from instances, and refuses requests that a page of one instance sends to another.
+- Opening, closing and switching it on or off are in the activity log, with the person and address.
+- Fix: a wrong password or code when you changed someone's role or invited an admin still answered 401, which made the page show the login screen. It is 403 now, like the others since 0.10.0.
+- New connector request `open`. Needs connector 0.12.0; connectors on 0.9.0 and later keep working for everything else.
+
 ## 0.11.0
 
 - Trends: a new card on the instance page with disk use, memory use and time online over 7 days, 30 days or a year. Move over a chart (or use the arrow keys) for the values, or show them as a table. Disk and memory need Home Assistant OS or Supervised; time online works everywhere. New `GET /api/instances/{id}/history?range=7d|30d|1y` (view rights).

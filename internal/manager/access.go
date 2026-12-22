@@ -210,11 +210,11 @@ func (m *Manager) need(w http.ResponseWriter, r *http.Request, want int) (Instan
 	return in, days, true
 }
 
-// stepUpOK checks the caller's password and code again and answers 401
+// stepUpOK checks the caller's password and code again and answers 403
 // when they are wrong.
 func (m *Manager) stepUpOK(w http.ResponseWriter, r *http.Request, password, code string) bool {
 	if err := m.stepUp(r, password, code); err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeErr(w, http.StatusForbidden, err.Error())
 		return false
 	}
 	return true
@@ -594,7 +594,7 @@ func (m *Manager) apiDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m.sessions.dropUser(id, "")
+	m.dropUser(id, "")
 	m.audit(r, "info", "", fmt.Sprintf("User %q removed", name))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -761,7 +761,7 @@ func (m *Manager) apiInviteAccept(w http.ResponseWriter, r *http.Request) {
 	}
 	text := fmt.Sprintf("Account created with an invite from %s", by)
 	if reset {
-		m.sessions.dropUser(u.ID, "")
+		m.dropUser(u.ID, "")
 		text = fmt.Sprintf("New password set with a reset link from %s; two-factor and passkeys cleared", by)
 	}
 	setSessionCookie(w, r, m.sessions.create(u.ID, stateEnroll, ip))

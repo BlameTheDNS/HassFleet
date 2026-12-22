@@ -369,6 +369,7 @@ func (m *Manager) watchOffline() {
 		m.checkOffline(now)
 		m.sampleOnline(now)
 		m.checkWeekly(now)
+		m.sweepOpen(now)
 	}
 }
 

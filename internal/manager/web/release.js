@@ -2,6 +2,15 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.12.0",
+    notes: [
+      "Open Home Assistant through HassFleet: open an instance right from here, also when you cannot reach it from outside. It goes over the connector, and you still log in to Home Assistant itself. You see who has it open, and Close all disconnects everyone.",
+      "It is off until you set it up: give instances a domain under Settings › Connectors (your reverse proxy needs a wildcard certificate for it), turn on Allow opening from HassFleet in the connector's configuration, and switch it on on the instance's page. The README has the steps.",
+      "Fixed: a wrong password when you changed someone's role or invited an admin sent you to the login screen while you were still logged in.",
+      "Update the connectors to 0.12.0 to open instances. Everything else keeps working with older ones.",
+    ],
+  },
+  {
     version: "0.11.0",
     notes: [
       "Trends on every instance: disk, memory and how long it was online, over 7 days, 30 days or a year. When a disk keeps filling up you see when it gets to 90%. HassFleet starts measuring with this version, so the lines grow from today.",

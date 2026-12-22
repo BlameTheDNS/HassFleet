@@ -43,6 +43,11 @@ type Instance struct {
 	OpenURL string `json:"open_url,omitempty"`
 	// CopyBackups keeps a copy of each new backup in HassFleet.
 	CopyBackups bool `json:"copy_backups,omitempty"`
+	// Opening Home Assistant through HassFleet, see open.go: whether it is
+	// on and since when, and the first part of the instance's address there.
+	OpenOn    bool       `json:"open_on,omitempty"`
+	OpenSince *time.Time `json:"open_since,omitempty"`
+	OpenName  string     `json:"open_name,omitempty"`
 }
 
 // Data is everything persisted in hassfleet.json.
@@ -57,6 +62,7 @@ type Data struct {
 	BackupDays    int             `json:"backup_days"`
 	KeepCopies    int             `json:"keep_copies"`
 	TimeZone      string          `json:"time_zone,omitempty"`      // of the weekly summary and the days in the history
+	OpenDomain    string          `json:"open_domain,omitempty"`    // instances open at <name>.<this>
 	SelfBackupAt  *time.Time      `json:"self_backup_at,omitempty"` // when HassFleet's own backup was last downloaded
 	Notify        *NotifySettings `json:"notify,omitempty"`
 	Instances     []*Instance     `json:"instances"`

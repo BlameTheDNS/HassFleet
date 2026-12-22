@@ -84,7 +84,7 @@ func TestUsersGroupsAndRights(t *testing.T) {
 	}
 	token := inv["token"].(string)
 	// Inviting an admin needs the password and a code again.
-	if code, _, _ := call("POST", "/api/invites", adm, map[string]any{"role": "admin"}); code != 401 {
+	if code, _, _ := call("POST", "/api/invites", adm, map[string]any{"role": "admin"}); code != 403 {
 		t.Fatalf("admin invite without step-up: %d", code)
 	}
 	if code, _, _ := call("POST", "/api/invite/check", "", map[string]string{"token": "nope"}); code != 404 {
@@ -200,7 +200,7 @@ func TestUsersGroupsAndRights(t *testing.T) {
 	}
 
 	// Becoming admin needs step-up; the last admin cannot be demoted.
-	if code, _, _ := call("PATCH", "/api/users/"+julia.ID, adm, map[string]any{"role": "admin"}); code != 401 {
+	if code, _, _ := call("PATCH", "/api/users/"+julia.ID, adm, map[string]any{"role": "admin"}); code != 403 {
 		t.Fatalf("promote without step-up: %d", code)
 	}
 	if code, _, _ := call("PATCH", "/api/users/"+admin.ID, adm, map[string]any{"role": "user"}); code != 400 {

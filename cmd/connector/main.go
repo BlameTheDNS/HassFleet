@@ -8,6 +8,8 @@
 //	HA_URL         Home Assistant URL, e.g. http://192.168.1.10:8123
 //	HA_TOKEN       long-lived access token of an admin user
 //	HASSFLEET_BACKUP_COPIES  "true" lets HassFleet keep copies of backups
+//	HASSFLEET_ALLOW_OPENING  "true" lets people open this Home Assistant
+//	                         through HassFleet
 package main
 
 import (
@@ -38,10 +40,12 @@ func main() {
 	}
 	keyText := os.Getenv("HASSFLEET_KEY")
 	copies := os.Getenv("HASSFLEET_BACKUP_COPIES") == "true"
+	opening := os.Getenv("HASSFLEET_ALLOW_OPENING") == "true"
 	if raw, err := os.ReadFile(filepath.Join(dataDir, "options.json")); err == nil {
 		var opts struct {
 			ConnectionKey string `json:"connection_key"`
 			BackupCopies  *bool  `json:"backup_copies"`
+			AllowOpening  *bool  `json:"allow_opening"`
 		}
 		if json.Unmarshal(raw, &opts) == nil {
 			if opts.ConnectionKey != "" {
@@ -49,6 +53,9 @@ func main() {
 			}
 			if opts.BackupCopies != nil {
 				copies = *opts.BackupCopies
+			}
+			if opts.AllowOpening != nil {
+				opening = *opts.AllowOpening
 			}
 		}
 	}
@@ -60,9 +67,12 @@ func main() {
 		log.Fatal(err)
 	}
 
-	c := &connector.Connector{Key: key, Version: version, StatePath: filepath.Join(dataDir, "hassfleet-state.json"), AllowBackupCopies: copies}
+	c := &connector.Connector{Key: key, Version: version, StatePath: filepath.Join(dataDir, "hassfleet-state.json"), AllowBackupCopies: copies, AllowOpening: opening}
 	if copies {
 		log.Printf("HassFleet may keep copies of backups")
+	}
+	if opening {
+		log.Printf("people may open this Home Assistant through HassFleet")
 	}
 	if tok := os.Getenv("SUPERVISOR_TOKEN"); tok != "" {
 		c.Mode = "app"

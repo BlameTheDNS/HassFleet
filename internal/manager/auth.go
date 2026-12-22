@@ -382,6 +382,10 @@ func (m *Manager) guard(h http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), userKey, ru)))
+		if r.Method != http.MethodGet {
+			// The change may mean that someone no longer may have an instance open.
+			m.sweepOpen(time.Now())
+		}
 	}
 }
 
@@ -412,7 +416,7 @@ func (m *Manager) audit(r *http.Request, level, instance, text string) {
 
 // auditKind marks account and access changes as security notifications.
 func auditKind(text string) string {
-	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings", "Backup copies switched", "Backup copy downloaded", "HassFleet's own backup"} {
+	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings", "Backup copies switched", "Opening through HassFleet", "Domain for opening", "Backup copy downloaded", "HassFleet's own backup"} {
 		if strings.HasPrefix(text, p) {
 			return kindSecurity
 		}
@@ -740,6 +744,7 @@ func (m *Manager) apiLogout(w http.ResponseWriter, r *http.Request) {
 			m.addEvent(Event{Level: "info", Text: "Logged out", User: name, IP: clientIP(r)})
 		}
 		m.sessions.drop(t)
+		m.closeOpen(func(s *openSession) bool { return s.parent == t })
 	}
 	clearSessionCookies(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -817,7 +822,7 @@ func (m *Manager) apiTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 	newTok := m.sessions.rotate(tok, stateFull)
 	setSessionCookie(w, r, newTok)
 	if ss.state == stateFull {
-		m.sessions.dropUser(ss.userID, newTok)
+		m.dropUser(ss.userID, newTok)
 		m.addEvent(Event{Level: "info", Text: "Authenticator app replaced", User: name, IP: clientIP(r), Kind: kindSecurity})
 	} else {
 		m.signedIn(ss.userID)
@@ -870,7 +875,7 @@ func (m *Manager) apiSecurity(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) apiLogoutOthers(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	m.sessions.dropUser(u.ID, u.Token)
+	m.dropUser(u.ID, u.Token)
 	m.audit(r, "info", "", "Logged out other sessions")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -901,7 +906,7 @@ func (m *Manager) apiPassword(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
-	m.sessions.dropUser(u.ID, u.Token)
+	m.dropUser(u.ID, u.Token)
 	m.audit(r, "info", "", "Password changed (other sessions logged out)")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

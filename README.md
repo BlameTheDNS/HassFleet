@@ -121,6 +121,43 @@ measures this itself from version 0.11.0 on and keeps it in
 | Trends: time online | yes | yes | yes |
 | Trends: disk and memory | connector app | – | – |
 | Devices not responding, low batteries, log | yes | yes | yes |
+| Open Home Assistant through HassFleet | yes | yes | – |
+
+## Open Home Assistant through HassFleet
+
+People who may manage an instance can open its Home Assistant from HassFleet,
+also when that instance cannot be reached from outside: the pages go over the
+connector's connection. They still log in to Home Assistant itself. It works
+for instances with a connector (0.12.0 or later) and is off until you do three
+things.
+
+1. **Give instances a domain.** Every instance gets its own name, such as
+   `julian.ha.example.com`. Make a DNS record for `*.ha.example.com` that
+   leads to your reverse proxy, and in the proxy a host `*.ha.example.com`
+   to HassFleet's dashboard (port 8080), with a wildcard certificate (that
+   needs a DNS challenge). The proxy must pass on the host name,
+   `X-Forwarded-Proto` and WebSockets; Zoraxy does. HassFleet itself needs a
+   name outside that domain, such as `hassfleet.example.com`. Then fill in
+   `ha.example.com` under **Settings › Connectors** and choose **Test**.
+2. **Allow it on the instance.** Turn on **Allow opening from HassFleet** in
+   the HassFleet Connector app's configuration, or give the Docker connector
+   `HASSFLEET_ALLOW_OPENING=true`. HassFleet cannot turn this on itself.
+3. **Switch it on** in the card *Open through HassFleet* on the instance's
+   page.
+
+An open instance closes when you log out of HassFleet, when you lose the
+rights to manage it, after 30 minutes without use and after 12 hours. The
+card shows who has it open, and **Close all** disconnects everyone.
+
+Good to know:
+
+- Home Assistant sees everyone come from the connector's address, so from the
+  local network. Users who *can only log in from the local network* can log in
+  this way too.
+- If Home Assistant lets the connector's address in without a password
+  (`trusted_networks`), the connector refuses to open it.
+- With `ip_ban_enabled`, too many wrong passwords block the connector's
+  address, and so the connector itself. Remove it from `ip_bans.yaml` then.
 
 ## Backups
 
@@ -173,6 +210,14 @@ moves more easily than an IP address.
   when the instance's owner allowed it in the connector's own configuration.
   It cannot control devices, change configuration or call other services,
   so even a compromised manager cannot take over an instance.
+- Opening Home Assistant through HassFleet is the exception, and works only
+  when the instance's owner allowed it in the connector. The connector never
+  adds its own login and passes requests on to its own Home Assistant only.
+  What people do there does go through HassFleet, their Home Assistant login
+  included, so allow it only for a HassFleet you trust.
+- Every instance opens on its own address with its own cookie. It cannot see
+  HassFleet's cookies, and pages of one instance cannot send requests to
+  another.
 - Connectors pin the manager's self-signed certificate (its fingerprint is
   part of the connection key). A connection key works once and expires after
   7 days; the connector then uses its own token, which you can revoke by

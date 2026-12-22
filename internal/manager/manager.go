@@ -75,6 +75,8 @@ type live struct {
 	backupQueued bool
 	backupCopy   bool
 	backupCopies bool
+	// Whether the connector's owner allows opening through HassFleet.
+	opening bool
 	// The backup being copied into HassFleet, and when copies failed.
 	copying    string
 	copyFailed map[string]time.Time
@@ -172,6 +174,7 @@ type Manager struct {
 	store    *Store
 	identity atomic.Pointer[identity]
 	history  *history
+	opener   *opener
 
 	started     time.Time
 	lastSample  time.Time // when online time was last counted; watchOffline only
@@ -203,6 +206,7 @@ func New(cfg Config) (*Manager, error) {
 	}
 	m := &Manager{cfg: cfg, store: st, live: map[string]*live{}, sessions: newSessions(), started: time.Now(),
 		history: openHistory(filepath.Join(cfg.DataDir, fileHistory))}
+	m.opener = m.newOpener()
 	m.identity.Store(&identity{cert, fp})
 	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "events.json")); err == nil {
 		_ = json.Unmarshal(raw, &m.events)
@@ -334,7 +338,7 @@ func (m *Manager) handleConnector(conn net.Conn) {
 	l := m.getLive(hello.InstanceID)
 	old := l.sess
 	l.sess, l.since, l.remote = sess, time.Now().UTC(), remote
-	l.connectorVersion, l.hostname, l.backupCopies = hello.Version, hello.Hostname, hello.BackupCopies
+	l.connectorVersion, l.hostname, l.backupCopies, l.opening = hello.Version, hello.Hostname, hello.BackupCopies, hello.Opening
 	m.mu.Unlock()
 	if old != nil {
 		old.Close()

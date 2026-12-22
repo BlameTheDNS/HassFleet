@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -43,7 +44,24 @@ type Fake struct {
 	lastFail  string
 	downloads []string
 	damaged   bool // downloads miss an app
+	trusted   bool // trusted_networks holds the address of whoever asks
 }
+
+// SetTrusted makes the fake offer a login without a password, the way
+// trusted_networks does.
+func (s *Fake) SetTrusted(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.trusted = on
+}
+
+// loginPage stands for Home Assistant's own web interface: it connects to the
+// websocket like the real one.
+const loginPage = `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Home Assistant</title>
+<body style="font-family:sans-serif;display:grid;place-items:center;height:90vh;text-align:center"><div><h1 style="font-weight:400">Welcome home!</h1><p id="s">Connecting…</p></div>
+<script>const s=document.getElementById("s"),w=new WebSocket(location.origin.replace("http","ws")+"/api/websocket");
+w.onmessage=e=>s.textContent="Websocket: "+JSON.parse(e.data).type;w.onclose=()=>s.textContent="Disconnected";
+navigator.serviceWorker&&navigator.serviceWorker.register("/service_worker.js").then(()=>document.title="service worker!",()=>{})</script></body></html>`
 
 type fakeBackup struct {
 	id, name, date string
@@ -299,6 +317,36 @@ func NewFake() *Fake {
 			h(w, r)
 		}
 	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(loginPage))
+	})
+	mux.HandleFunc("GET /service_worker.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+	})
+	mux.HandleFunc("GET /auth/providers", func(w http.ResponseWriter, r *http.Request) {
+		list := []map[string]any{{"name": "Home Assistant Local", "id": nil, "type": "homeassistant"}}
+		s.mu.Lock()
+		if s.trusted {
+			list = append(list, map[string]any{"name": "Trusted Networks", "id": nil, "type": "trusted_networks"})
+		}
+		s.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"providers": list, "preselect_remember_me": true})
+	})
+	// Tells what arrived, for tests that open the fake through HassFleet.
+	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		w.Header().Add("Set-Cookie", "ha=1; Path=/; Domain=example.com; HttpOnly")
+		w.Header().Add("Set-Cookie", "__Host-hassfleet=evil; Path=/; Secure")
+		w.Header().Add("Set-Cookie", "hassfleet_open=evil; Path=/")
+		_ = json.NewEncoder(w).Encode(map[string]any{"method": r.Method, "host": r.Host, "query": r.URL.RawQuery, "path": r.URL.EscapedPath(), "headers": r.Header, "size": n})
+	})
+	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("a"))
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(900 * time.Millisecond)
+		_, _ = w.Write([]byte("b"))
+	})
 	mux.HandleFunc("GET /api/config", auth(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"version": "2026.11.3", "location_name": "Thuis", "time_zone": "Europe/Amsterdam",
@@ -422,7 +470,8 @@ func NewFake() *Fake {
 		s.mu.Unlock()
 		_, _ = w.Write([]byte("[]"))
 	}))
-	up := websocket.Upgrader{}
+	// Like Home Assistant, which does not look at the page the websocket is from.
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	mux.HandleFunc("/api/websocket", func(w http.ResponseWriter, r *http.Request) {
 		c, err := up.Upgrade(w, r, nil)
 		if err != nil {

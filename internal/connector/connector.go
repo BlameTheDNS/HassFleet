@@ -1,7 +1,7 @@
 // Package connector is the part that runs next to one Home Assistant. It dials
 // out to the HassFleet manager and answers only the operations in package
-// proto, so the manager can never do more than read status and install the
-// updates the user picked.
+// proto. What reaches further, copying backups and opening Home Assistant in
+// the browser, works only when the owner of the instance switched it on here.
 package connector
 
 import (
@@ -43,9 +43,14 @@ type Connector struct {
 	// instance switches it on in the connector's own configuration, so a
 	// manager cannot.
 	AllowBackupCopies bool
+	// AllowOpening lets people open this Home Assistant through the manager,
+	// switched on in the same place. See open.go.
+	AllowOpening bool
 
 	mu         sync.Mutex
 	installing bool
+	openOnce   sync.Once
+	opener     *opener
 }
 
 // Run keeps the connection to the manager up until ctx ends or the key is
@@ -117,7 +122,7 @@ func (c *Connector) RunOnce(ctx context.Context) error {
 	st := c.loadState()
 	hello := proto.Hello{
 		Protocol: proto.ProtocolVersion, Version: c.Version,
-		InstanceID: c.Key.InstanceID, Mode: c.Mode, BackupCopies: c.AllowBackupCopies,
+		InstanceID: c.Key.InstanceID, Mode: c.Mode, BackupCopies: c.AllowBackupCopies, Opening: c.AllowOpening,
 	}
 	hello.Hostname, _ = os.Hostname()
 	// A new key (different code or instance) means enrolling again.
@@ -166,7 +171,12 @@ func (c *Connector) RunOnce(ctx context.Context) error {
 }
 
 func (c *Connector) handle(stream net.Conn) {
-	defer stream.Close()
+	taken := false
+	defer func() {
+		if !taken {
+			stream.Close()
+		}
+	}()
 	_ = stream.SetDeadline(time.Now().Add(2 * time.Minute))
 	var req proto.Request
 	if err := proto.Read(stream, &req); err != nil {
@@ -178,6 +188,9 @@ func (c *Connector) handle(stream net.Conn) {
 	case proto.OpBackupDownload:
 		_ = stream.SetDeadline(time.Now().Add(downloadWait))
 		c.sendBackup(stream, req)
+		return
+	case proto.OpOpen:
+		taken = c.takeOpen(stream)
 		return
 	}
 	_ = proto.Write(stream, c.serve(req))

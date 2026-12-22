@@ -2,9 +2,11 @@
 // over the control link, and the framing used to send them.
 //
 // Every message is one JSON document preceded by a 4-byte big-endian length.
-// A connector never proxies arbitrary HTTP: the manager can only ask for the
-// operations defined here, so a compromised manager cannot control devices or
-// change configuration on an instance.
+// The manager can only ask for the operations defined here. None of them
+// controls devices or changes configuration. OpOpen passes a person's browser
+// on to Home Assistant's own web interface; the connector refuses it unless
+// the owner of the instance switched that on, and Home Assistant still asks
+// for a login.
 package proto
 
 import (
@@ -46,7 +48,15 @@ const (
 	OpLogs           = "logs"
 	OpBackup         = "backup"
 	OpBackupDownload = "backup_download"
+	// Since connector 0.12.0: open Home Assistant's web interface. After an
+	// OK Response the stream carries HTTP/1.1 requests from the manager,
+	// which the connector passes on to its Home Assistant.
+	OpOpen = "open"
 )
+
+// OpenErrorHeader is set on an answer over an OpOpen stream that comes from
+// the connector instead of Home Assistant, and says what is wrong.
+const OpenErrorHeader = "X-Hassfleet-Error"
 
 // Hello is the first message a connector sends after the TLS handshake.
 // A new connector sends the one-time Code from its connection key; after
@@ -62,6 +72,9 @@ type Hello struct {
 	// BackupCopies is set when the connector's owner allows HassFleet to
 	// copy backups (since 0.9.0).
 	BackupCopies bool `json:"backup_copies,omitempty"`
+	// Opening is set when the owner allows people to open Home Assistant
+	// through HassFleet (since 0.12.0).
+	Opening bool `json:"opening,omitempty"`
 }
 
 // Welcome is the manager's answer to Hello.

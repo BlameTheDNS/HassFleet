@@ -5,3 +5,6 @@ configuration:
   backup_copies:
     name: Allow backup copies
     description: Let HassFleet download this instance's backups to keep copies of them. Encrypted backups stay encrypted with this instance's backup key; HassFleet cannot open them.
+  allow_opening:
+    name: Allow opening from HassFleet
+    description: People you trust in HassFleet can open this Home Assistant from there. They still need a login here. Users who may only log in from the local network can log in this way too.

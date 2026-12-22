@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -961,6 +962,35 @@ func (c *Client) deviceLinks(ctx context.Context, ups []Update) {
 func jsonBody(v any) io.Reader {
 	raw, _ := json.Marshal(v)
 	return bytes.NewReader(raw)
+}
+
+// CoreURL is where Home Assistant's own web interface is, as seen from here.
+// Inside an app the Supervisor's address passes on only the API.
+func (c *Client) CoreURL(ctx context.Context) (*url.URL, error) {
+	if c.SupervisorURL == "" {
+		u, err := url.Parse(c.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+	}
+	var core struct {
+		Data struct {
+			Port int  `json:"port"`
+			SSL  bool `json:"ssl"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, c.http, "GET", c.SupervisorURL+"/core/info", nil, &core); err != nil {
+		return nil, fmt.Errorf("the Supervisor did not say where Home Assistant is: %w", err)
+	}
+	u := &url.URL{Scheme: "http", Host: "homeassistant:8123"}
+	if p := core.Data.Port; p > 0 && p < 65536 {
+		u.Host = fmt.Sprintf("homeassistant:%d", p)
+	}
+	if core.Data.SSL {
+		u.Scheme = "https"
+	}
+	return u, nil
 }
 
 // localURL is the address of Home Assistant on the local network: the

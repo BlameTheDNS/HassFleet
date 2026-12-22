@@ -558,6 +558,55 @@ function backupsCard(i) {
     </div></div></section>`;
 }
 
+// ---- opening Home Assistant through HassFleet ------------------------------------------
+
+const canOpenThrough = (i) => !!(i.open && i.open.domain && i.open.allowed && i.open.on && i.online);
+// before tells whether version a is older than b; unknown versions are not.
+function before(a, b) {
+  const p = (v) => /^\d+\.\d+\.\d+/.test(v || "") ? v.split(".").map((x) => parseInt(x, 10)) : null;
+  const x = p(a), y = p(b);
+  if (!x || !y) return false;
+  for (let n = 0; n < 3; n++) if (x[n] !== y[n]) return x[n] < y[n];
+  return false;
+}
+
+async function openThrough(i) {
+  // The window opens right at the click, or the browser blocks it.
+  const w = window.open("", "_blank");
+  if (w) w.opener = null;
+  try {
+    const { url } = await api("POST", `/api/instances/${encodeURIComponent(i.id)}/open`);
+    if (w) w.location.replace(url);
+    else openDialog(`Open ${esc(i.name)}`, `<p style="margin:0">Your browser blocked the new window. This link works once, for a minute.</p>`, `<a class="btn filled" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${ic("open", "xs")}Open Home Assistant</a>`);
+    setTimeout(() => refreshAll(true), 3000);
+  } catch (err) { if (w) w.close(); toast(err.message); refreshAll(true); }
+}
+
+function openCard(i) {
+  const o = i.open, name = esc(i.name);
+  if (!o) return "";
+  const card = (body, foot) => `<section class="card"><h2>Open through HassFleet</h2>${body}${foot || ""}</section>`;
+  const why = (icon, title, text) => `<div class="li short" style="align-items:flex-start"><span class="avatar-ic">${ic(icon)}</span><div class="txt"><div class="t1">${title}</div><div class="t2">${text}</div></div></div>`;
+  if (!o.domain) return card(why("lan", "No domain yet", isAdmin() ? `Set the domain for instances under <a href="#/settings/connectors">Settings › Connectors</a> first.` : "An admin has to set the domain for instances first, under Settings › Connectors."));
+  if (!i.online && !o.on) return card(why("offline", `${name} is offline`, "HassFleet knows whether opening is allowed when the connector is back."));
+  if (i.online && !o.allowed) {
+    const how = i.mode === "docker" ? `Start the connector on ${name} with <span class="mono">HASSFLEET_ALLOW_OPENING=true</span>.` : `Turn on <b style="font-weight:500">Allow opening from HassFleet</b> in the connector's configuration on ${name}, and restart the connector.`;
+    return card(why("lan", "Not allowed on this instance", `${before(i.connector_version, "0.12.0") ? "Update the connector to 0.12.0 first. " : ""}${how} HassFleet cannot turn it on itself.`));
+  }
+  const sw = `<div class="card-content"><div class="switch-row"><button class="switch" role="switch" aria-checked="${o.on}" aria-label="Open ${name} through HassFleet" data-a="open-toggle" data-id="${esc(i.id)}"></button><span>Open ${name} through HassFleet</span></div>
+    ${o.on ? "" : `<p class="muted" style="margin:12px 0 0">People who may manage ${name} can then open its Home Assistant from here, also from outside. They still sign in to Home Assistant itself.</p>`}</div>`;
+  if (!o.on) return card(sw);
+  const at = (t) => { const d = new Date(t), hm = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); return d.toDateString() === new Date().toDateString() ? hm : `${dayShort(d)}, ${hm}`; };
+  const rows = [
+    ["Allowed by", o.allowed ? `The connector on ${name}${o.since ? ` <span class="muted">· on since ${dayShort(new Date(o.since))}</span>` : ""}` : `<span class="muted">Not known while ${name} is offline</span>`],
+    ["Address", `<span class="mono">${esc(o.address.replace(/^https?:\/\//, ""))}</span>`],
+    ["Who", `People who may manage ${name}`],
+    ["Open now", o.now.length ? o.now.map((n) => `<div>${n.name === S.me.user.username ? "You" : esc(n.name)} · since ${at(n.since)}</div>`).join("") : "Nobody"],
+  ];
+  return card(sw + `<div class="kv">${rows.map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("")}</div>`,
+    `<div class="card-actions"><span class="muted">You still sign in to Home Assistant itself</span><div class="right">${o.now.length ? `<button class="btn plain" data-a="open-close" data-id="${esc(i.id)}">Close all</button>` : ""}<button class="btn filled" data-a="open-through" data-id="${esc(i.id)}" ${canOpenThrough(i) ? "" : "disabled"}>${ic("open", "xs")}Open</button></div></div>`);
+}
+
 function openHA(i) { const u = haURL(i); if (u) window.open(u, "_blank", "noopener"); }
 
 // loadRouteData fetches what the current page shows beyond the instances.
@@ -1542,7 +1591,7 @@ function instancePage() {
       ${can(i, "update") ? `<button class="btn plain" data-a="restart" data-id="${esc(i.id)}" ${canRestartNow(i) ? "" : "disabled"}>${ic("restart", "xs")}Restart…</button>` : ""}
       ${can(i, "update") && st && st.backup.available ? `<button class="btn plain" data-a="backup" data-id="${esc(i.id)}" ${canBackupNow(i) ? "" : "disabled"}>${ic("backup", "xs")}Back up now…</button>` : ""}
       ${i.mode !== "direct" && can(i, "manage") ? `<button class="btn plain" data-a="rekey" data-id="${esc(i.id)}">New connection key</button>` : ""}
-      ${url ? `<a class="btn filled" href="${esc(url)}" target="_blank" rel="noopener">${ic("open", "xs")}Open Home Assistant</a>` : ""}
+      ${url ? `<a class="btn filled" href="${esc(url)}" target="_blank" rel="noopener">${ic("open", "xs")}Open Home Assistant</a>` : canOpenThrough(i) ? `<button class="btn filled" data-a="open-through" data-id="${esc(i.id)}">${ic("open", "xs")}Open Home Assistant</button>` : ""}
     </div></div></section>`;
   return `<div class="content narrow">${restartBanner(i)}${backupBanner(i)}${hero}
     <div class="cards">${updatesCard(i)}${repairsCard(i)}</div>
@@ -1550,7 +1599,7 @@ function instancePage() {
     ${i.status || i.online ? `<div class="cards">${trendsCard(i)}</div>` : ""}
     <div class="cards">${logCard(i)}</div>
     <div class="cards">${systemCard(i)}${connectionCard(i)}</div>
-    <div class="cards">${instanceActivityCard(i)}</div></div>`;
+    <div class="cards">${openCard(i)}${instanceActivityCard(i)}</div></div>`;
 }
 
 // ---- trends -------------------------------------------------------------------------
@@ -1812,7 +1861,7 @@ function activityPage() {
 const SETTINGS = [
   { id: "people", icon: "account", color: "blue", title: "People", text: "Invite people, groups and rights", admin: true },
   { id: "notifications", icon: "bell", color: "orange", title: "Notifications", text: "Alerts through Home Assistant or e-mail", admin: true },
-  { id: "connectors", icon: "lan", color: "green", title: "Connectors", text: "Address connectors dial, checks and backup warning", admin: true },
+  { id: "connectors", icon: "lan", color: "green", title: "Connectors", text: "Address connectors dial, checks, backup warning and opening Home Assistant", admin: true },
   { id: "backups", icon: "backup", color: "blue", title: "Backups", text: "Copies of backups, and HassFleet's own backup", admin: true },
   { id: "appearance", icon: "palette", color: "purple", title: "Appearance", text: "Light, dark or follow your system" },
   { id: "security", icon: "shield", color: "red", title: "Security", text: "Two-factor sign-in, passkeys, password and sessions" },
@@ -1855,7 +1904,12 @@ function connectorsSettings(s) {
       <div class="field"><label for="ps">Check every (seconds)</label><input id="ps" type="number" min="30" max="3600" value="${esc(s.poll_seconds)}"></div>
       <div class="field"><label for="bd">Warn when the last backup is older than (days)</label><input id="bd" type="number" min="1" max="90" value="${esc(s.backup_days)}"></div>
       <p class="muted" style="font-size:12px">Certificate fingerprint: <span class="mono">${esc(s.fingerprint)}</span></p>
-    </div><div class="card-actions"><span></span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form></div>`;
+    </div><div class="card-actions"><span></span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form>
+    <form class="card" id="od-form"><h2>Open Home Assistant</h2><div class="card-content">
+      <p class="muted" style="margin-top:0">People can open an instance's Home Assistant from HassFleet, also when that instance cannot be reached from outside. Every instance gets its own address, such as <span class="mono">julian.${esc(s.open_domain || "ha.example.com")}</span>.</p>
+      <div class="field"><label for="od">Domain for instances</label><input id="od" value="${esc(s.open_domain || "")}" placeholder="ha.example.com" autocapitalize="off" spellcheck="false"><span class="hint">Empty means nobody can open an instance through HassFleet.</span></div>
+      <p class="muted" style="margin:0">It needs two things: a DNS record for <span class="mono">*.${esc((s.open_domain || "ha.example.com").replace(/:\d+$/, ""))}</span>, and the same name in your reverse proxy (for example Zoraxy), with a wildcard certificate, to the address of this dashboard.</p>
+    </div><div class="card-actions"><span class="muted">${s.open_domain ? "Switch it on per instance, on the instance's page" : ""}</span><div class="right">${s.open_test ? `<a class="btn plain" href="${esc(s.open_test)}" target="_blank" rel="noopener noreferrer">Test</a>` : ""}<button class="btn filled" type="submit">Save</button></div></div></form></div>`;
 }
 
 function backupSettings(s) {
@@ -2609,6 +2663,21 @@ document.addEventListener("click", async (e) => {
     case "backup": if (inst) backupDialog([inst]); break;
     case "backup-many": backupDialog(S.instances.filter((i) => can(i, "update") && i.status && i.status.backup.available)); break;
     case "logs": if (inst) logDialog(inst); break;
+    case "open-through": if (inst) openThrough(inst); break;
+    case "open-close": {
+      if (!inst || !(await confirmDialog(`Close ${inst.name} for everyone?`, "Everyone who has it open through HassFleet is disconnected right away. What they did not save there is lost.", "Close all", true))) break;
+      try { await api("DELETE", `/api/instances/${id}/open`); toast("Closed"); } catch (err) { toast(err.message); }
+      refreshAll();
+      break;
+    }
+    case "open-toggle": {
+      if (!inst) break;
+      const on = !inst.open.on;
+      if (on && !(await confirmDialog(`Open ${inst.name} through HassFleet?`, `Everyone who may manage ${esc(inst.name)} in HassFleet can then reach its Home Assistant from anywhere HassFleet can be reached. Home Assistant sees them come from the connector, so on the local network: users who may only log in locally can log in too.`, "Switch on"))) break;
+      try { await api("PUT", `/api/instances/${id}/open`, { on }); toast(on ? "Switched on" : "Switched off"); } catch (err) { toast(err.message); }
+      refreshAll();
+      break;
+    }
     case "copy-toggle": {
       if (!inst) break;
       const on = !inst.copy_backups;
@@ -2651,7 +2720,8 @@ document.addEventListener("click", async (e) => {
         { icon: "info", label: "Details", run: () => { location.hash = `#/instance/${encodeURIComponent(id)}`; } },
       ];
       if (haURL(inst)) items.push({ icon: "open", label: "Open Home Assistant", run: () => openHA(inst) });
-      else if (can(inst, "manage")) items.push({ icon: "open", label: "Open Home Assistant…", run: () => addressDialog(inst) });
+      else if (!canOpenThrough(inst) && can(inst, "manage")) items.push({ icon: "open", label: "Open Home Assistant…", run: () => addressDialog(inst) });
+      if (canOpenThrough(inst)) items.push({ icon: "open", label: "Open through HassFleet", run: () => openThrough(inst) });
       if (problems(inst)) items.push({ icon: "wrench", label: `Repairs (${problems(inst)})`, run: () => { location.hash = `#/instance/${encodeURIComponent(id)}`; } });
       if (canRestartNow(inst)) items.push({ icon: "restart", label: "Restart…", run: () => restartDialog([inst]) });
       if (canBackupNow(inst)) items.push({ icon: "backup", label: "Back up now…", run: () => backupDialog([inst]) });
@@ -2702,6 +2772,16 @@ document.addEventListener("submit", async (e) => {
       await api("PUT", "/api/settings", { public_address: $("#pa").value, poll_seconds: +$("#ps").value, backup_days: +$("#bd").value, keep_copies: S.settings.keep_copies });
       S.settings = await api("GET", "/api/settings");
       toast("Settings saved");
+    } catch (err) { toast(err.message); }
+  }
+  if (e.target.id === "od-form") {
+    e.preventDefault();
+    try {
+      const r = await api("PUT", "/api/settings/open", { domain: $("#od").value });
+      S.settings = await api("GET", "/api/settings");
+      await loadInstances();
+      renderPage();
+      toast(r.domain ? "Saved. Test shows whether the domain leads here." : "Saved");
     } catch (err) { toast(err.message); }
   }
   if (e.target.id === "bk-form") {
