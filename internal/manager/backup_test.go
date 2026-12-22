@@ -57,7 +57,9 @@ func TestBackupNowWithCopy(t *testing.T) {
 	if code, _ := api.send("POST", "/api/instances/"+id+"/backup", `{"kind":"core"}`); code != 400 {
 		t.Fatal("a second backup was accepted while the first runs")
 	}
-	waitFor(t, "copied", func() bool { return m.hasEvent("Kantoor", "Backup copied to HassFleet") })
+	waitFor(t, "copied and done", func() bool {
+		return m.hasEvent("Kantoor", "Backup copied to HassFleet") && m.testView(id).BackingUp == nil
+	})
 	if !m.hasEvent("Kantoor", "Backup made in ") {
 		t.Fatal("no event for the backup")
 	}
