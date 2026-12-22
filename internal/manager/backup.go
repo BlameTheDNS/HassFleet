@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,10 @@ type Copy struct {
 	Protected bool      `json:"protected"`
 	Automatic bool      `json:"automatic"`
 	CopiedAt  time.Time `json:"copied_at"`
+	// Set by a check (see verify.go). Problem says what is wrong with it.
+	SHA256    string    `json:"sha256,omitempty"`
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+	Problem   string    `json:"problem,omitempty"`
 }
 
 // backupView is what the web page shows while a backup runs or waits.
@@ -126,8 +131,9 @@ func (m *Manager) keepCopies() int {
 	return n
 }
 
-// copyBackup downloads a backup into HassFleet, then removes the oldest
-// copies beyond the number to keep.
+// copyBackup downloads a backup into HassFleet, checks it and reports the
+// result, then removes the oldest copies beyond the number to keep. It
+// returns an error when there is no copy.
 func (m *Manager) copyBackup(in Instance, b ha.BackupEntry) error {
 	if b.Agent == "" {
 		return errors.New("this backup is not stored on the instance itself, so HassFleet cannot copy it")
@@ -171,6 +177,8 @@ func (m *Manager) copyBackup(in Instance, b ha.BackupEntry) error {
 		return err
 	}
 	c := Copy{ID: b.ID, Name: b.Name, Date: b.Date, Size: n, Protected: b.Protected, Automatic: b.Automatic, CopiedAt: time.Now().UTC()}
+	c.SHA256, c.Problem = copyProblem(checkBackupFile(tar))
+	c.CheckedAt = time.Now().UTC()
 	raw, _ := json.MarshalIndent(c, "", "  ")
 	if err := os.WriteFile(filepath.Join(dir, b.ID+".json"), raw, 0o600); err != nil {
 		_ = os.Remove(tar)
@@ -180,17 +188,39 @@ func (m *Manager) copyBackup(in Instance, b ha.BackupEntry) error {
 	m.mu.Lock()
 	list := append(m.copies[in.ID], c)
 	sortCopies(list)
-	var drop []Copy
-	if len(list) > keep {
-		list, drop = list[:keep], list[keep:]
-	}
+	list, drop := splitCopies(list, keep)
 	m.copies[in.ID] = list
 	m.mu.Unlock()
 	for _, d := range drop {
 		_ = os.Remove(filepath.Join(dir, d.ID+".tar"))
 		_ = os.Remove(filepath.Join(dir, d.ID+".json"))
 	}
+	if c.Problem != "" {
+		m.addEvent(Event{Level: "error", Instance: in.Name, InstID: in.ID, Kind: kindBackup,
+			Text: damagedText(c) + ". The backup in Home Assistant may be damaged too; make a new one"})
+		return nil
+	}
+	m.addEvent(Event{Level: "info", Instance: in.Name, InstID: in.ID, Text: fmt.Sprintf("Backup copied to HassFleet: %s (%s)", backupLabel(b), sizeText(n))})
 	return nil
+}
+
+// splitCopies returns the copies to keep and those to remove. A damaged copy
+// does not count, so it never pushes out one that still works.
+func splitCopies(list []Copy, keep int) (kept, drop []Copy) {
+	good, bad := 0, 0
+	for _, c := range list {
+		n := &good
+		if c.Problem != "" {
+			n = &bad
+		}
+		if good >= keep || *n >= keep {
+			drop = append(drop, c)
+			continue
+		}
+		*n++
+		kept = append(kept, c)
+	}
+	return kept, drop
 }
 
 // pruneCopies applies a lower number to keep to all instances.
@@ -198,12 +228,11 @@ func (m *Manager) pruneCopies(keep int) {
 	m.mu.Lock()
 	var drop []string
 	for id, list := range m.copies {
-		if len(list) > keep {
-			for _, d := range list[keep:] {
-				drop = append(drop, filepath.Join(m.copyDir(id), d.ID))
-			}
-			m.copies[id] = list[:keep]
+		kept, old := splitCopies(list, keep)
+		for _, d := range old {
+			drop = append(drop, filepath.Join(m.copyDir(id), d.ID))
 		}
+		m.copies[id] = kept
 	}
 	m.mu.Unlock()
 	for _, p := range drop {
@@ -256,7 +285,6 @@ func (m *Manager) download(in Instance, req proto.Request, w io.Writer) (int64, 
 	return io.Copy(w, stream)
 }
 
-// sizeText says how big a file is: "2.1 GB", "340 MB".
 func copyNote(copy bool) string {
 	if copy {
 		return ", with a copy in HassFleet"
@@ -264,6 +292,7 @@ func copyNote(copy bool) string {
 	return ""
 }
 
+// sizeText says how big a file is: "2.1 GB", "340 MB".
 func sizeText(n int64) string {
 	switch {
 	case n >= 1<<30:
@@ -293,6 +322,13 @@ func (m *Manager) autoCopy(in Instance, l *live) {
 		return
 	}
 	b := *newest
+	// Not one that would be removed right away, because newer copies are kept
+	// of backups that are no longer on the instance.
+	list := append([]Copy{{ID: b.ID, Date: b.Date}}, m.copies[in.ID]...)
+	sortCopies(list)
+	if _, drop := splitCopies(list, m.keepCopies()); slices.ContainsFunc(drop, func(c Copy) bool { return c.ID == b.ID }) {
+		return
+	}
 	l.copying = b.ID
 	go func() {
 		err := m.copyBackup(in, b)
@@ -309,10 +345,7 @@ func (m *Manager) autoCopy(in Instance, l *live) {
 			l.copyFailed[b.ID] = time.Now()
 		}
 		m.mu.Unlock()
-		switch {
-		case err == nil:
-			m.addEvent(Event{Level: "info", Instance: in.Name, InstID: in.ID, Text: fmt.Sprintf("Backup copied to HassFleet: %s (%s)", backupLabel(b), sizeText(b.Size))})
-		case first:
+		if first {
 			m.addEvent(Event{Level: "error", Instance: in.Name, InstID: in.ID, Kind: kindBackup, Text: "Backup copy failed: " + err.Error()})
 		}
 	}()
@@ -402,8 +435,6 @@ func (m *Manager) runBackup(in Instance, kind string, copyIt bool) bool {
 		m.mu.Unlock()
 		if err := m.copyBackup(in, *b); err != nil {
 			m.addEvent(Event{Level: "error", Instance: in.Name, InstID: in.ID, Kind: kindBackup, Text: "Backup copy failed: " + err.Error()})
-		} else {
-			m.addEvent(Event{Level: "info", Instance: in.Name, InstID: in.ID, Text: "Backup copied to HassFleet (" + sizeText(b.Size) + ")"})
 		}
 		m.mu.Lock()
 		l.copying = ""

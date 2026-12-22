@@ -12,7 +12,10 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8123", "listen address")
+	damaged := flag.Bool("damaged", false, "backups miss an app")
 	flag.Parse()
 	log.Printf("fake Home Assistant on http://%s (token %q)", *addr, hatest.Token)
-	log.Fatal(http.ListenAndServe(*addr, hatest.NewFake()))
+	fake := hatest.NewFake()
+	fake.SetDamaged(*damaged)
+	log.Fatal(http.ListenAndServe(*addr, fake))
 }

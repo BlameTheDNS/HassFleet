@@ -26,7 +26,7 @@ func newTestManager(t *testing.T) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{m.cert}})
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", m.controlTLS())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestAPISetupAndAuth(t *testing.T) {
 	}
 
 	// Changing the password needs a second-factor code too.
-	if r, _ := do("POST", "/api/password", `{"current":"long-enough-pw","code":"","new":"another-long-pw"}`, full, true); r.StatusCode != 401 {
+	if r, _ := do("POST", "/api/password", `{"current":"long-enough-pw","code":"","new":"another-long-pw"}`, full, true); r.StatusCode != 403 {
 		t.Fatalf("password change without code: %d", r.StatusCode)
 	}
 	if r, _ := do("POST", "/api/password", `{"current":"long-enough-pw","code":"`+codes[1].(string)+`","new":"another-long-pw"}`, full, true); r.StatusCode != 200 {

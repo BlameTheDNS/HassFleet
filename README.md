@@ -125,6 +125,26 @@ configuration, or give the Docker connector `HASSFLEET_BACKUP_COPIES=true`.
 HassFleet cannot turn this on itself. Removing an instance deletes its
 copies.
 
+HassFleet **checks** every copy after it is made and again each week: the file
+must be whole and unchanged, and everything the backup lists must be in it. A
+damaged copy shows in the Backups card and sends a notification. HassFleet
+cannot see inside the encrypted parts, only whether they are there and have
+the right length, so trying a restore now and then is still a good idea.
+
+### HassFleet's own backup
+
+**Settings › Backups › HassFleet's own backup** downloads everything a new
+HassFleet needs to take over: instances, people, settings, activity and keys.
+Backup copies are not included. The file is encrypted with a password you
+choose; without that password nobody can open it, you neither. Keep both
+somewhere else than on the machine HassFleet runs on.
+
+To restore it, switch the old HassFleet off, start a new one and choose
+**Restore a backup** on the first screen. Everyone logs in with the account
+they had. Connectors come back by themselves when their address (Settings ›
+Connectors) leads to the new machine, so a name such as `hassfleet.example.com`
+moves more easily than an IP address.
+
 ## Security
 
 - The connector answers only a fixed list of requests: read status, install
@@ -153,8 +173,8 @@ Signing in:
   you open HassFleet through its HTTPS address, for example via a reverse proxy.
 - Sessions end after 30 minutes without activity and after 12 hours at most.
   Repeated failed sign-ins are slowed down per address and per account.
-- Changing the password, recovery codes, authenticator or passkeys asks for the
-  password and a code again.
+- Changing the password, recovery codes, authenticator or passkeys, and
+  downloading HassFleet's own backup, asks for the password and a code again.
 - Activity shows who did what, and from which address.
 
 ## Development

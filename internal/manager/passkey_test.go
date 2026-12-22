@@ -142,7 +142,7 @@ func TestPasskeys(t *testing.T) {
 	}
 	// Without the right password and code: refused.
 	bad, _ := json.Marshal(map[string]string{"password": "wrong", "code": totpAt(secret, step)})
-	if r, _ := call("POST", "/api/passkeys/begin", rp, true, bad, cookie); r.StatusCode != 401 {
+	if r, _ := call("POST", "/api/passkeys/begin", rp, true, bad, cookie); r.StatusCode != 403 {
 		t.Fatalf("passkey without step-up: %d", r.StatusCode)
 	}
 

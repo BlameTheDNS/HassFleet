@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -158,12 +159,18 @@ type Event struct {
 	Kind string `json:"kind,omitempty"`
 }
 
-// Manager ties everything together.
-type Manager struct {
-	cfg         Config
-	store       *Store
+// identity is the certificate of the control port, which connectors pin by
+// its fingerprint. Restoring a backup replaces it.
+type identity struct {
 	cert        tls.Certificate
 	fingerprint string
+}
+
+// Manager ties everything together.
+type Manager struct {
+	cfg      Config
+	store    *Store
+	identity atomic.Pointer[identity]
 
 	mu     sync.Mutex
 	live   map[string]*live
@@ -189,7 +196,8 @@ func New(cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{cfg: cfg, store: st, cert: cert, fingerprint: fp, live: map[string]*live{}, sessions: newSessions()}
+	m := &Manager{cfg: cfg, store: st, live: map[string]*live{}, sessions: newSessions()}
+	m.identity.Store(&identity{cert, fp})
 	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "events.json")); err == nil {
 		_ = json.Unmarshal(raw, &m.events)
 	}
@@ -211,7 +219,8 @@ func (m *Manager) Run() error {
 	go func() { errc <- m.serveHTTP() }()
 	go m.pollLoop()
 	go m.watchOffline()
-	log.Printf("control port %s, certificate fingerprint %s", m.cfg.ControlAddr, m.fingerprint)
+	go m.checkCopiesLoop()
+	log.Printf("control port %s, certificate fingerprint %s", m.cfg.ControlAddr, m.identity.Load().fingerprint)
 	return <-errc
 }
 
@@ -260,14 +269,18 @@ func (m *Manager) getLive(id string) *live {
 // ---- control port -------------------------------------------------------
 
 func (m *Manager) serveControl() error {
-	ln, err := tls.Listen("tcp", m.cfg.ControlAddr, &tls.Config{
-		Certificates: []tls.Certificate{m.cert},
-		MinVersion:   tls.VersionTLS12,
-	})
+	ln, err := tls.Listen("tcp", m.cfg.ControlAddr, m.controlTLS())
 	if err != nil {
 		return err
 	}
 	return m.serveControlOn(ln)
+}
+
+func (m *Manager) controlTLS() *tls.Config {
+	return &tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &m.identity.Load().cert, nil },
+		MinVersion:     tls.VersionTLS12,
+	}
 }
 
 // serveControlOn accepts connectors on an existing TLS listener.

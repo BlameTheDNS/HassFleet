@@ -3,7 +3,10 @@
 package hatest
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,13 +42,15 @@ type Fake struct {
 	backupErr string    // makes the next backup fail with this reason
 	lastFail  string
 	downloads []string
+	damaged   bool // downloads miss an app
 }
 
 type fakeBackup struct {
 	id, name, date string
-	size           int
 	auto           bool
 }
+
+func (b fakeBackup) protected() bool { return b.id != "a" }
 
 // BackupTime is how long a backup takes in the fake.
 var BackupTime = 1500 * time.Millisecond
@@ -64,9 +69,60 @@ func (s *Fake) Downloads() []string {
 	return append([]string(nil), s.downloads...)
 }
 
-// BackupContent is what the fake serves for a backup.
-func BackupContent(id string, size int) []byte {
-	return bytes.Repeat([]byte(id+"-"), size/(len(id)+1)+1)[:size]
+// SetDamaged makes downloaded backups miss an app.
+func (s *Fake) SetDamaged(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.damaged = on
+}
+
+// BackupContent is what the fake serves for a backup: an archive like Home
+// Assistant's, with Home Assistant, the app Zigbee2MQTT and the media folder.
+// Backup "a" is not encrypted.
+func BackupContent(id string) []byte { return backupContent(id, false) }
+
+func backupContent(id string, damaged bool) []byte {
+	protected := fakeBackup{id: id}.protected()
+	index, _ := json.Marshal(map[string]any{
+		"version": 2, "slug": id, "name": "Backup " + id, "date": "2026-12-09T03:00:00+00:00", "type": "partial",
+		"protected": protected, "compressed": true,
+		"homeassistant": map[string]any{"version": "2026.11.3", "exclude_database": false, "size": 1.2},
+		"addons":        []map[string]any{{"slug": "45df7312_zigbee2mqtt", "name": "Zigbee2MQTT", "version": "2.7.0", "size": 0.1}},
+		"folders":       []string{"media"},
+	})
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	add := func(name string, content []byte) {
+		_ = w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg})
+		_, _ = w.Write(content)
+	}
+	add("./backup.json", index)
+	for _, part := range []string{"supervisor", "homeassistant", "45df7312_zigbee2mqtt", "media"} {
+		if damaged && part == "45df7312_zigbee2mqtt" {
+			continue
+		}
+		var gz bytes.Buffer
+		z := gzip.NewWriter(&gz)
+		_, _ = z.Write(bytes.Repeat([]byte(id+" "+part+"\n"), 50))
+		_ = z.Close()
+		content := gz.Bytes()
+		if protected {
+			content = SecureTar(content)
+		}
+		add(part+".tar.gz", content)
+	}
+	_ = w.Close()
+	return buf.Bytes()
+}
+
+// SecureTar wraps content the way Home Assistant's encrypted parts look
+// (version 3): a header with the length, and the overhead of the encryption.
+func SecureTar(content []byte) []byte {
+	out := append([]byte("SecureTar\x03"), make([]byte, 6)...)
+	out = binary.BigEndian.AppendUint64(out, uint64(len(content)))
+	out = append(out, make([]byte, 8+104)...)
+	chunks := max((len(content)+1<<20-1)>>20, 1)
+	return append(append(out, content...), make([]byte, 17*chunks)...)
 }
 
 func (s *Fake) startBackup(auto bool) {
@@ -78,7 +134,7 @@ func (s *Fake) startBackup(auto bool) {
 	if auto {
 		name = "Automatic backup 2026.11.3"
 	}
-	s.backups = append(s.backups, fakeBackup{id: fmt.Sprintf("new%d", n), name: name, size: 3000 + n, auto: auto})
+	s.backups = append(s.backups, fakeBackup{id: fmt.Sprintf("new%d", n), name: name, auto: auto})
 }
 
 // backupState settles a finished backup and returns the manager state.
@@ -226,8 +282,8 @@ func New(t *testing.T) *Server {
 // NewFake returns the fake as a plain handler, e.g. for a dev server.
 func NewFake() *Fake {
 	s := &Fake{skipped: map[string]bool{}, downtime: 10 * time.Second, backups: []fakeBackup{
-		{id: "a", name: "Old backup", date: "2026-12-01T03:00:00Z", size: 2100, auto: true},
-		{id: "b", name: "Automatic backup 2026.11.3", date: "2026-12-09T03:00:00.123456+00:00", size: 2200, auto: true},
+		{id: "a", name: "Old backup", date: "2026-12-01T03:00:00Z", auto: true},
+		{id: "b", name: "Automatic backup 2026.11.3", date: "2026-12-09T03:00:00.123456+00:00", auto: true},
 	}}
 	mux := http.NewServeMux()
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
@@ -257,9 +313,10 @@ func NewFake() *Fake {
 			if b.id == id && r.URL.Query().Get("agent_id") == "hassio.local" {
 				s.mu.Lock()
 				s.downloads = append(s.downloads, id)
+				content := backupContent(id, s.damaged)
 				s.mu.Unlock()
-				w.Header().Set("Content-Length", fmt.Sprint(b.size))
-				_, _ = w.Write(BackupContent(id, b.size))
+				w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+				_, _ = w.Write(content)
 				return
 			}
 		}
@@ -432,9 +489,12 @@ func NewFake() *Fake {
 			case "backup/info":
 				state, list, failed := s.backupState()
 				backups := []map[string]any{}
+				s.mu.Lock()
+				damaged := s.damaged
+				s.mu.Unlock()
 				for _, b := range list {
 					backups = append(backups, map[string]any{"backup_id": b.id, "name": b.name, "date": b.date, "with_automatic_settings": b.auto,
-						"agents": map[string]any{"hassio.local": map[string]any{"protected": b.id != "a", "size": b.size}}})
+						"agents": map[string]any{"hassio.local": map[string]any{"protected": b.protected(), "size": len(backupContent(b.id, damaged))}}})
 				}
 				info := map[string]any{"backups": backups, "state": state}
 				if failed != "" {

@@ -53,7 +53,7 @@ func TestHealthAndLog(t *testing.T) {
 	}
 
 	b := st.Backup
-	if b.Count != 2 || len(b.Backups) != 2 || b.Backups[0].ID != "b" || b.Backups[0].Agent != "hassio.local" || b.Backups[0].Size != 2200 ||
+	if b.Count != 2 || len(b.Backups) != 2 || b.Backups[0].ID != "b" || b.Backups[0].Agent != "hassio.local" || b.Backups[0].Size != int64(len(hatest.BackupContent("b"))) ||
 		!b.Backups[0].Protected || !b.Backups[0].Automatic || b.Busy {
 		t.Fatalf("backups: %+v", b)
 	}
@@ -69,12 +69,13 @@ func TestBackupNowAndDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.ID != "new3" || e.Agent != "hassio.local" || e.Size != 3003 {
+	want := hatest.BackupContent("new3")
+	if e.ID != "new3" || e.Agent != "hassio.local" || e.Size != int64(len(want)) {
 		t.Fatalf("backup: %+v", e)
 	}
 	var buf bytes.Buffer
 	n, err := c.DownloadBackup(ctx, e.ID, e.Agent, &buf)
-	if err != nil || n != 3003 || !bytes.Equal(buf.Bytes(), hatest.BackupContent("new3", 3003)) {
+	if err != nil || n != int64(len(want)) || !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("download: %d %v", n, err)
 	}
 	if _, err := c.DownloadBackup(ctx, "../x", "hassio.local", &buf); err == nil {

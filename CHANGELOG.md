@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0
+
+- Backup copies are checked. A new copy is read from start to end: the archive must be whole, `backup.json` readable, and everything it lists (Home Assistant, apps, folders) present. Parts that are not encrypted are unpacked in memory to check their checksum; for encrypted parts the length is compared with the one in their SecureTar header, since HassFleet does not have the backup key.
+- The SHA-256 of each copy is stored next to it. HassFleet reads every copy again each week and reports one that changed or cannot be read. Copies made by 0.9.x get their first check after the update.
+- The Backups card shows "Complete, checked today" or "Damaged: …" per copy. A damaged copy is a backup notification, once. Damaged copies do not count for the number to keep, so they never push out one that still works.
+- HassFleet's own backup (Settings › Backups, admins): one file with the instances, people, settings, activity, the key of the stored tokens and the certificate connectors trust. It is encrypted with a password of your choice (Argon2id, AES-256-GCM). Downloading asks for your own password and a code, and is a security notification. Backup copies are not in it.
+- Restore a backup on the first setup screen of a new HassFleet, with the setup code from its log. Connectors reconnect by themselves when the address leads to the new machine. A backup of a newer version is refused.
+- Fix: a wrong password or code when confirming a sensitive change answered 401, which made the page show the login screen. It is 403 now.
+- Fix: after newer backups were deleted on an instance, HassFleet could copy an older one, remove it right away because newer copies are kept, and start again at every check.
+- No changes to the connector; connectors on 0.9.x keep working.
+
 ## 0.9.1
 
 - HassFleet moved to `https://github.com/BlameTheDNS/HassFleet`. GitHub forwards the old address, so app store repositories added with it keep working; you can replace it with the new one at any time.

@@ -42,6 +42,7 @@ const P = {
   bell: "M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21",
   shield: "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z",
   download: "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
+  check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
   back: "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z",
   pencil: "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
   info: "M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z",
@@ -55,6 +56,8 @@ const ic = (name, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-h
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = () => document.getElementById("app");
+
+const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 async function api(method, path, body, poll = false) {
   const opts = { method, headers: { "X-HassFleet": "1" }, credentials: "same-origin" };
@@ -72,7 +75,7 @@ async function api(method, path, body, poll = false) {
       render();
     }
     const msg = (data && data.error) || `Request failed (${res.status})`;
-    throw new Error(msg.charAt(0).toUpperCase() + msg.slice(1));
+    throw new Error(sentence(msg));
   }
   return data;
 }
@@ -85,6 +88,13 @@ function toast(msg) {
   t.textContent = msg;
   document.body.appendChild(t);
   setTimeout(() => t.remove(), Math.min(12000, Math.max(4000, msg.length * 60)));
+}
+
+// dayText is a day in a sentence: "today", "3 days ago".
+function dayText(iso) {
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime();
+  const days = Math.round((day(new Date()) - day(new Date(iso))) / 86400000);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 }
 
 function ago(iso) {
@@ -499,6 +509,25 @@ async function logDialog(i) {
 
 // ---- backups card -----------------------------------------------------------------
 
+// copyCheck says whether a copy can be used, and when HassFleet last looked.
+function copyCheck(c) {
+  if (c.problem) return `<div class="t2 err-text">Damaged: ${esc(c.problem)}</div>`;
+  if (!c.checked_at) return `<div class="t2">Not checked yet</div>`;
+  return `<div class="t2 copy-ok">${ic("check", "xs")}Complete, checked ${esc(dayText(c.checked_at))}</div>`;
+}
+
+// copiesDropped is how many copies go when each instance keeps a number of
+// them. Damaged copies do not count, like in splitCopies in backup.go.
+function copiesDropped(copies, keep) {
+  let good = 0, bad = 0, drop = 0;
+  for (const c of copies) {
+    if (good >= keep || (c.problem && bad >= keep)) drop++;
+    else if (c.problem) bad++;
+    else good++;
+  }
+  return drop;
+}
+
 function backupsCard(i) {
   const st = i.status;
   if (!st) return kvCard("Backups", []);
@@ -514,8 +543,8 @@ function backupsCard(i) {
   const copies = i.copies || [];
   let list = `<div class="sub">Copies in HassFleet (${copies.length})</div>`;
   if (i.copying) list += `<div class="li short"><span class="avatar-ic blue"><span class="spinner"></span></span><div class="txt"><div class="t1">Copying a backup…</div><div class="t2">This can take a while for a large backup</div></div></div>`;
-  list += copies.map((c) => `<div class="li short"><span class="avatar-ic blue">${ic("backup")}</span><div class="txt"><div class="t1">${esc(new Date(c.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</div>
-      <div class="t2">${c.automatic ? "Automatic" : "Manual"} · ${sizeText(c.size)} · ${c.protected ? "encrypted" : `<span class="warn-text">not encrypted</span>`}</div></div>
+  list += copies.map((c) => `<div class="li short"><span class="avatar-ic ${c.problem ? "red" : "blue"}">${ic(c.problem ? "alert" : "backup")}</span><div class="txt"><div class="t1">${esc(new Date(c.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}</div>
+      <div class="t2">${c.automatic ? "Automatic" : "Manual"} · ${sizeText(c.size)} · ${c.protected ? "encrypted" : `<span class="warn-text">not encrypted</span>`}</div>${copyCheck(c)}</div>
       ${can(i, "manage") ? `<a class="icon-btn" href="/api/instances/${encodeURIComponent(i.id)}/copies/${encodeURIComponent(c.id)}" download aria-label="Download this copy" title="Download">${ic("download")}</a>` : ""}</div>`).join("");
   if (!copies.length && !i.copying) list += `<div class="empty">${i.copy_backups ? "The next backup is copied here." : "None. HassFleet can keep copies of new backups, off the instance."}</div>`;
   let toggle = "";
@@ -743,8 +772,9 @@ function renderSetup(step, error = "") {
        <div class="field"><label for="su">Username</label><input id="su" autocomplete="username"></div>
        <div class="field"><label for="sp">Password</label><input id="sp" type="password" autocomplete="new-password"><span class="hint">At least 10 characters.</span></div>
        <div class="field"><label for="sp2">Repeat password</label><input id="sp2" type="password" autocomplete="new-password"></div>`,
-      `<span class="muted">Step 1 of 5</span><div class="right"><button class="btn filled" id="s-next">Create account</button></div>`);
+      `<span class="muted">Step 1 of 5</span><div class="right"><button class="btn plain" id="s-restore">Restore a backup</button><button class="btn filled" id="s-next">Create account</button></div>`);
     $("#sc").focus();
+    $("#s-restore").onclick = () => renderRestore($("#sc").value.trim());
     $("#s-next").onclick = async () => {
       const c = $("#sc").value.trim(), u = $("#su").value.trim(), p = $("#sp").value, p2 = $("#sp2").value;
       if (p !== p2) return renderSetup(1, "The passwords do not match.");
@@ -807,6 +837,70 @@ function renderSetup(step, error = "") {
     location.hash = "#/fleet";
     render();
   };
+}
+
+// renderRestore replaces the setup with a backup of another HassFleet.
+function renderRestore(code = "") {
+  app().innerHTML = `
+  <div class="onboard"><form class="card" id="rs-form">
+    <div class="brand"><img src="icon.svg" alt="">HassFleet</div>
+    <div class="card-content">
+      <h2 style="margin:0 0 8px;font-size:24px;font-weight:400">Restore a backup</h2>
+      <p class="muted">This HassFleet takes over from the one the backup was made of: its instances, people, settings and keys. Switch the old one off first.</p>
+      <p class="form-error" id="rs-err" hidden></p>
+      <div class="field"><label for="rc">Setup code</label><input id="rc" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX" style="text-transform:uppercase" value="${esc(code)}" required>
+        <span class="hint">Shown in the HassFleet log: the app's <b>Log</b> tab in Home Assistant, or <span class="mono">docker logs hassfleet</span>.</span></div>
+      <div class="field"><label for="rf">Backup file</label><input id="rf" type="file" accept=".hfbackup" required><span class="hint">Downloaded under Settings › Backups; its name ends in <span class="mono">.hfbackup</span>.</span></div>
+      <div class="field"><label for="rp">Password of the backup</label><input id="rp" type="password" autocomplete="off" required></div>
+    </div>
+    <div class="card-actions"><button class="btn plain" type="button" id="rs-back">Back</button><div class="right"><button class="btn filled" type="submit" id="rs-ok">Restore</button></div></div>
+  </form></div>`;
+  $(code ? "#rf" : "#rc").focus();
+  $("#rs-back").onclick = () => renderSetup(1);
+  $("#rs-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $("#rs-ok"), error = $("#rs-err");
+    btn.disabled = true;
+    error.hidden = true;
+    try {
+      const res = await fetch("/api/setup/restore", {
+        method: "POST", credentials: "same-origin",
+        headers: { "X-HassFleet": "1", "X-Setup-Code": $("#rc").value.trim(), "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("#rp").value, file: await fileBase64($("#rf").files[0]) }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(sentence(out.error || `Request failed (${res.status})`));
+      renderRestored(out);
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      btn.disabled = false;
+    }
+  };
+}
+
+function fileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.slice(r.result.indexOf(",") + 1));
+    r.onerror = () => reject(new Error("The file could not be read."));
+    r.readAsDataURL(file);
+  });
+}
+
+function renderRestored(out) {
+  const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  app().innerHTML = `
+  <div class="onboard"><div class="card">
+    <div class="brand"><img src="icon.svg" alt="">HassFleet</div>
+    <div class="card-content">
+      <h2 style="margin:0 0 8px;font-size:24px;font-weight:400">Restored</h2>
+      <p class="muted">${n(out.instances, "instance", "instances")}, ${n(out.people, "account", "accounts")} and your settings are back, as they were on ${esc(new Date(out.created).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}. Log in with your own account from before.</p>
+      ${out.connectors ? `<p class="muted">${out.connectors === 1 ? "The connector connects by itself" : "The connectors connect by themselves"} when <span class="mono">${esc(out.public_address)}</span> leads to this machine. If the address changed, point its name or port forwarding here.</p>` : ""}
+    </div>
+    <div class="card-actions"><div class="right"><button class="btn filled" id="rs-login">Log in</button></div></div>
+  </div></div>`;
+  $("#rs-login").onclick = async () => { await loadMe(); render(); };
 }
 
 // ---- add instance wizard (always guided) --------------------------------------
@@ -1543,7 +1637,7 @@ const SETTINGS = [
   { id: "people", icon: "account", color: "blue", title: "People", text: "Invite people, groups and rights", admin: true },
   { id: "notifications", icon: "bell", color: "orange", title: "Notifications", text: "Alerts through Home Assistant or e-mail", admin: true },
   { id: "connectors", icon: "lan", color: "green", title: "Connectors", text: "Address connectors dial, checks and backup warning", admin: true },
-  { id: "backups", icon: "backup", color: "blue", title: "Backups", text: "Copies of backups kept in HassFleet", admin: true },
+  { id: "backups", icon: "backup", color: "blue", title: "Backups", text: "Copies of backups, and HassFleet's own backup", admin: true },
   { id: "appearance", icon: "palette", color: "purple", title: "Appearance", text: "Light, dark or follow your system" },
   { id: "security", icon: "shield", color: "red", title: "Security", text: "Two-factor sign-in, passkeys, password and sessions" },
   { id: "about", icon: "info", color: "grey", title: "About", text: "Version, what's new and earlier versions" },
@@ -1600,7 +1694,36 @@ function backupSettings(s) {
       ${used !== null ? `<div class="k">Free space</div><div>${sizeText(s.disk_free)} free on the disk of HassFleet<div class="meter ${used >= DISK_FULL ? "high" : ""}"><span style="width:${used}%"></span></div></div>` : ""}
       <div class="k">Copy automatically</div><div>${on.length ? on.map((i) => `<a href="#/instance/${encodeURIComponent(i.id)}">${esc(i.name)}</a>`).join(", ") : "None yet. Switch it on in the Backups card of an instance."}</div>
     </div>
-    <div class="card-actions"><span class="muted">A failed copy is sent as a backup notification</span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form></div>`;
+    <div class="card-actions"><span class="muted">A failed or damaged copy is sent as a backup notification</span><div class="right"><button class="btn filled" type="submit">Save</button></div></div></form>
+    <form class="card" id="sb-form"><h2>HassFleet's own backup</h2>
+    <div class="li short"><span class="avatar-ic blue">${ic("shield")}</span><div class="txt"><div class="t1">Instances, people, settings and keys</div><div class="t2">Without it, every connector needs a new key when this machine breaks.</div></div></div>
+    <div class="kv">
+      <div class="k">Last download</div><div>${s.self_backup_at ? esc(ago(s.self_backup_at)) : `<span class="warn-text">Never</span>`}</div>
+      <div class="k">Not included</div><div>Backup copies${s.copies ? ` (${sizeText(s.copies_size)})` : ""}</div>
+    </div>
+    <div class="card-content">
+      <div class="field"><label for="sbp">Password for the backup</label><input id="sbp" type="password" autocomplete="new-password" minlength="10" maxlength="200" required><span class="hint">At least 10 characters. Without this password the backup cannot be opened.</span></div>
+      <div class="field"><label for="sbp2">Repeat password</label><input id="sbp2" type="password" autocomplete="new-password" maxlength="200" required></div>
+    </div>
+    <div class="card-actions"><span class="muted">Restore it in the setup of a new HassFleet</span><div class="right"><button class="btn filled" type="submit">${ic("download", "xs")}Download</button></div></div></form></div>`;
+}
+
+// downloadSelfBackup asks who it is, then saves the encrypted file.
+async function downloadSelfBackup(backupPassword) {
+  const v = await stepUpDialog("Download HassFleet's own backup", "The file holds the keys to your instances, so confirm it's you.", "Download");
+  if (!v) return false;
+  const res = await fetch("/api/self-backup", {
+    method: "POST", credentials: "same-origin", headers: { "X-HassFleet": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ backup_password: backupPassword, password: v.password, code: v.code }),
+  });
+  if (!res.ok) throw new Error(sentence(((await res.json().catch(() => null)) || {}).error || `Request failed (${res.status})`));
+  const name = (/filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "") || [])[1] || "hassfleet.hfbackup";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
 }
 
 // ---- notifications ------------------------------------------------------------------
@@ -2365,7 +2488,7 @@ document.addEventListener("submit", async (e) => {
     e.preventDefault();
     const s = S.settings;
     const keep = +$("#kc").value;
-    const drop = S.instances.reduce((n, i) => n + Math.max(0, (i.copies || []).length - keep), 0);
+    const drop = S.instances.reduce((n, i) => n + copiesDropped(i.copies || [], keep), 0);
     if (drop && !(await confirmDialog("Remove older copies?", `Keeping ${keep} per instance removes ${drop} older cop${drop === 1 ? "y" : "ies"} now.`, "Remove", true))) return;
     try {
       await api("PUT", "/api/settings", { public_address: s.public_address, poll_seconds: s.poll_seconds, backup_days: s.backup_days, keep_copies: keep });
@@ -2373,6 +2496,17 @@ document.addEventListener("submit", async (e) => {
       await loadInstances();
       toast("Settings saved");
       renderPage();
+    } catch (err) { toast(err.message); }
+  }
+  if (e.target.id === "sb-form") {
+    e.preventDefault();
+    const pw = $("#sbp").value;
+    if (pw !== $("#sbp2").value) { toast("The passwords do not match."); return; }
+    try {
+      if (!(await downloadSelfBackup(pw))) return;
+      S.settings = await api("GET", "/api/settings");
+      renderPage();
+      toast("Downloaded. Keep the file and its password somewhere else than on this machine.");
     } catch (err) { toast(err.message); }
   }
   if (e.target.id === "pw-form") {

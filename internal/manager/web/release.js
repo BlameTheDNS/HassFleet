@@ -2,6 +2,16 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.10.0",
+    notes: [
+      "HassFleet checks the backup copies it keeps: every new copy is read from start to end, and again every week. The Backups card shows Complete, or what is wrong, such as an app that is missing from it. A damaged copy sends a backup notification and never pushes out one that still works.",
+      "HassFleet's own backup: download everything HassFleet knows (instances, people, settings and keys) in one file, encrypted with a password you choose, under Settings › Backups. Restore it on the first screen of a new HassFleet and your connectors come back without a new key.",
+      "Fixed: a wrong password when you changed your password, recovery codes or passkeys sent you to the login screen while you were still logged in.",
+      "Fixed: HassFleet could copy an old backup again and again after you deleted newer ones from an instance.",
+      "Connectors do not need this update.",
+    ],
+  },
+  {
     version: "0.9.1",
     notes: [
       "HassFleet moved to github.com/BlameTheDNS/HassFleet. The old address still forwards there, so the apps keep updating from the app store.",

@@ -412,7 +412,7 @@ func (m *Manager) audit(r *http.Request, level, instance, text string) {
 
 // auditKind marks account and access changes as security notifications.
 func auditKind(text string) string {
-	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings", "Backup copies switched", "Backup copy downloaded"} {
+	for _, p := range []string{"Password changed", "Passkey ", "New recovery codes", "Invite link made", "Rights of ", "User ", "Sign-in reset link", "New connection key", "Notification settings", "Backup copies switched", "Backup copy downloaded", "HassFleet's own backup"} {
 		if strings.HasPrefix(text, p) {
 			return kindSecurity
 		}
@@ -560,7 +560,8 @@ func (m *Manager) checkSecondFactor(userID, code string) (recovery bool, left in
 }
 
 // stepUp checks the password and a second-factor code again before a
-// sensitive change.
+// sensitive change. Answer a failure with 403: 401 tells the web page that
+// the session ended.
 func (m *Manager) stepUp(r *http.Request, password, code string) error {
 	u := currentUser(r)
 	ip := clientIP(r)
@@ -767,7 +768,7 @@ func (m *Manager) apiTOTPBegin(w http.ResponseWriter, r *http.Request) {
 			}
 		})
 		if err := m.stepUp(r.WithContext(context.WithValue(r.Context(), userKey, ru)), req.Password, req.Code); err != nil {
-			writeErr(w, http.StatusUnauthorized, err.Error())
+			writeErr(w, http.StatusForbidden, err.Error())
 			return
 		}
 	}
@@ -832,7 +833,7 @@ func (m *Manager) apiRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := m.stepUp(r, req.Password, req.Code); err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	codes, hashes := newRecoveryCodes()
@@ -885,7 +886,7 @@ func (m *Manager) apiPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := m.stepUp(r, req.Current, req.Code); err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	nh, err := bcrypt.GenerateFromPassword([]byte(req.New), bcryptCost)
@@ -936,7 +937,7 @@ func (m *Manager) apiPasskeyRegisterBegin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := m.stepUp(r, req.Password, req.Code); err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	u := currentUser(r)
@@ -1021,7 +1022,7 @@ func (m *Manager) apiPasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := m.stepUp(r, req.Password, req.Code); err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
+		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	u, id := currentUser(r), r.PathValue("id")

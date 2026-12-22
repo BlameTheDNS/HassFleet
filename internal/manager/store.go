@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BlameTheDNS/HassFleet/internal/enroll"
@@ -55,6 +56,7 @@ type Data struct {
 	PollSeconds   int             `json:"poll_seconds"`
 	BackupDays    int             `json:"backup_days"`
 	KeepCopies    int             `json:"keep_copies"`
+	SelfBackupAt  *time.Time      `json:"self_backup_at,omitempty"` // when HassFleet's own backup was last downloaded
 	Notify        *NotifySettings `json:"notify,omitempty"`
 	Instances     []*Instance     `json:"instances"`
 	Groups        []*Group        `json:"groups,omitempty"`
@@ -66,7 +68,7 @@ type Store struct {
 	mu   sync.Mutex
 	path string
 	d    Data
-	gcm  cipher.AEAD
+	gcm  atomic.Pointer[cipher.AEAD] // seals tokens; replaced by a restore
 }
 
 func openStore(dir string) (*Store, error) {
@@ -78,21 +80,7 @@ func openStore(dir string) (*Store, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if s.d.PollSeconds == 0 {
-		s.d.PollSeconds = 120
-	}
-	if s.d.BackupDays == 0 {
-		s.d.BackupDays = 7
-	}
-	if s.d.KeepCopies == 0 {
-		s.d.KeepCopies = 3
-	}
-	// 0.2.0 moved the single admin into the user list; it sets up
-	// two-factor sign-in at its next login.
-	if s.d.AdminHash != "" && len(s.d.Users) == 0 {
-		s.d.Users = []*User{newUser(s.d.AdminUser, s.d.AdminHash, "admin")}
-		s.d.AdminUser, s.d.AdminHash = "", ""
-	}
+	s.d.normalize()
 	key, err := loadOrCreateFile(filepath.Join(dir, "secret.key"), func() ([]byte, error) {
 		k := make([]byte, 32)
 		_, err := rand.Read(k)
@@ -101,14 +89,66 @@ func openStore(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	gcm, err := newGCM(key)
+	if err != nil {
+		return nil, err
+	}
+	s.gcm.Store(&gcm)
+	return s, nil
+}
+
+func newGCM(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
-	if s.gcm, err = cipher.NewGCM(block); err != nil {
-		return nil, err
+	return cipher.NewGCM(block)
+}
+
+// normalize fills in defaults and moves data from older versions.
+func (d *Data) normalize() {
+	if d.PollSeconds == 0 {
+		d.PollSeconds = 120
 	}
-	return s, nil
+	if d.BackupDays == 0 {
+		d.BackupDays = 7
+	}
+	if d.KeepCopies == 0 {
+		d.KeepCopies = 3
+	}
+	// 0.2.0 moved the single admin into the user list; it sets up
+	// two-factor sign-in at its next login.
+	if d.AdminHash != "" && len(d.Users) == 0 {
+		d.Users = []*User{newUser(d.AdminUser, d.AdminHash, "admin")}
+		d.AdminUser, d.AdminHash = "", ""
+	}
+}
+
+// replace puts restored data in the place of a store without accounts.
+// before runs first, with the store locked.
+func (s *Store) replace(d Data, key []byte, before func() error) error {
+	gcm, err := newGCM(key)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.d.Users) > 0 {
+		return errors.New("an account already exists; log in instead")
+	}
+	if err := before(); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(&d, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFile(s.path, raw); err != nil {
+		return err
+	}
+	s.d = d
+	s.gcm.Store(&gcm)
+	return nil
 }
 
 // View runs fn with the data locked, read only.
@@ -129,11 +169,7 @@ func (s *Store) Update(fn func(d *Data) error) error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return writeFile(s.path, raw)
 }
 
 func (d *Data) instance(id string) *Instance {
@@ -146,18 +182,20 @@ func (d *Data) instance(id string) *Instance {
 }
 
 func (s *Store) seal(plain string) string {
-	nonce := make([]byte, s.gcm.NonceSize())
+	gcm := *s.gcm.Load()
+	nonce := make([]byte, gcm.NonceSize())
 	_, _ = rand.Read(nonce)
-	return base64.StdEncoding.EncodeToString(s.gcm.Seal(nonce, nonce, []byte(plain), nil))
+	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), nil))
 }
 
 func (s *Store) open(sealed string) (string, error) {
+	gcm := *s.gcm.Load()
 	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < s.gcm.NonceSize() {
+	if err != nil || len(raw) < gcm.NonceSize() {
 		return "", errors.New("stored token is damaged")
 	}
-	n := s.gcm.NonceSize()
-	out, err := s.gcm.Open(nil, raw[:n], raw[n:], nil)
+	n := gcm.NonceSize()
+	out, err := gcm.Open(nil, raw[:n], raw[n:], nil)
 	return string(out), err
 }
 

@@ -83,6 +83,7 @@ func (m *Manager) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/state", m.apiState)
 	mux.HandleFunc("POST /api/setup/admin", m.apiSetupAdmin)
+	mux.HandleFunc("POST /api/setup/restore", m.apiSetupRestore)
 	mux.HandleFunc("POST /api/login", m.apiLogin)
 	mux.HandleFunc("POST /api/login/mfa", m.apiLoginMFA)
 	mux.HandleFunc("POST /api/login/passkey/begin", m.apiPasskeyLoginBegin)
@@ -105,6 +106,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST /api/setup/finish", m.admin(m.apiSetupFinish))
 	mux.HandleFunc("GET /api/settings", m.guard(m.apiGetSettings))
 	mux.HandleFunc("PUT /api/settings", m.admin(m.apiPutSettings))
+	mux.HandleFunc("POST /api/self-backup", m.admin(m.apiSelfBackup))
 	mux.HandleFunc("GET /api/notify", m.admin(m.apiGetNotify))
 	mux.HandleFunc("PUT /api/notify", m.admin(m.apiPutNotify))
 	mux.HandleFunc("POST /api/notify/test", m.admin(m.apiTestNotify))
@@ -184,7 +186,7 @@ func (m *Manager) apiState(w http.ResponseWriter, r *http.Request) {
 	}
 	if in {
 		m.store.View(func(d *Data) { out["public_address"] = d.PublicAddress })
-		out["fingerprint"] = m.fingerprint
+		out["fingerprint"] = m.identity.Load().fingerprint
 		_, port, _ := net.SplitHostPort(m.cfg.ControlAddr)
 		out["control_port"] = port
 	}
@@ -306,12 +308,13 @@ func (m *Manager) apiSetupFinish(w http.ResponseWriter, r *http.Request) {
 func (m *Manager) apiGetSettings(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"version": m.cfg.Version, "username": currentUser(r).Name}
 	if m.isAdmin(r) {
-		out["fingerprint"] = m.fingerprint
+		out["fingerprint"] = m.identity.Load().fingerprint
 		m.store.View(func(d *Data) {
 			out["public_address"] = d.PublicAddress
 			out["poll_seconds"] = d.PollSeconds
 			out["backup_days"] = d.BackupDays
 			out["keep_copies"] = d.KeepCopies
+			out["self_backup_at"] = d.SelfBackupAt
 		})
 		count, size := 0, int64(0)
 		m.mu.Lock()
@@ -524,7 +527,7 @@ func (m *Manager) newCode(d *Data, in *Instance) (string, error) {
 	}
 	code := randomToken(24)
 	in.CodeHash, in.CodeExpires = hashToken(code), time.Now().Add(7*24*time.Hour)
-	return enroll.Key{Address: d.PublicAddress, Fingerprint: m.fingerprint, InstanceID: in.ID, Code: code}.Encode(), nil
+	return enroll.Key{Address: d.PublicAddress, Fingerprint: m.identity.Load().fingerprint, InstanceID: in.ID, Code: code}.Encode(), nil
 }
 
 func (m *Manager) apiAddInstance(w http.ResponseWriter, r *http.Request) {

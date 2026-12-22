@@ -62,11 +62,11 @@ func TestBackupNowWithCopy(t *testing.T) {
 		t.Fatal("no event for the backup")
 	}
 	v := m.testView(id)
-	if v.BackingUp != nil || len(v.Copies) != 1 || v.Copies[0].ID != "new3" || v.Copies[0].Size != 3003 || !v.CopiesAllowed {
+	if v.BackingUp != nil || len(v.Copies) != 1 || v.Copies[0].ID != "new3" || v.Copies[0].Size != int64(len(hatest.BackupContent("new3"))) || v.Copies[0].Problem != "" || v.Copies[0].CheckedAt.IsZero() || !v.CopiesAllowed {
 		t.Fatalf("after: %+v %+v", v.BackingUp, v.Copies)
 	}
 	code, body := api.get("/api/instances/" + id + "/copies/new3")
-	if code != 200 || !bytes.Equal(body, hatest.BackupContent("new3", 3003)) {
+	if code != 200 || !bytes.Equal(body, hatest.BackupContent("new3")) {
 		t.Fatalf("download: %d, %d bytes", code, len(body))
 	}
 	if code, _ := api.get("/api/instances/" + id + "/copies/other"); code != 404 {
@@ -130,7 +130,7 @@ func TestBackupCopiesThroughConnector(t *testing.T) {
 		}
 		waitFor(t, "copied", func() bool { return m.hasEvent("Thuis", "Backup copied to HassFleet: Automatic backup 2026.11.3") })
 		raw, err := os.ReadFile(filepath.Join(m.copyDir(id), "b.tar"))
-		if err != nil || !bytes.Equal(raw, hatest.BackupContent("b", 2200)) {
+		if err != nil || !bytes.Equal(raw, hatest.BackupContent("b")) {
 			t.Fatalf("copy: %v, %d bytes", err, len(raw))
 		}
 		if c := m.copiesOf(id); len(c) != 1 || !c[0].Protected || !c[0].Automatic {

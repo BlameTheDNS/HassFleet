@@ -9,7 +9,9 @@ the guided setup.
   (or use Tailscale). The dashboard port does not need to be exposed.
 
 Data (accounts, instances, the certificate connectors trust) is kept in this
-app's data folder and included in Home Assistant backups.
+app's data folder and included in Home Assistant backups. You can also
+download HassFleet's own backup under Settings › Backups, encrypted with a
+password you choose, and restore it on the first screen of a new HassFleet.
 
 Backup copies of other instances (when you switch them on) are kept in
 `backups` in the same folder, so they are also part of this Home Assistant's

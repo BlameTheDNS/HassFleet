@@ -63,6 +63,7 @@ svg.i.xs { width: 18px; height: 18px; }
 .boot { padding: 40px; color: var(--text2); }
 .muted { color: var(--text2); }
 .err-text { color: var(--error-text); }
+.li .t2.err-text { color: var(--error-text); }
 .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
 
 /* layout */
@@ -336,6 +337,8 @@ button.li.click { width: 100%; border: 0; background: none; font: inherit; text-
 button.li.click:hover { background: var(--primary-tint); }
 button.li.click:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .li .txt .t1, .li .txt .t2 { display: block; }
+.li .txt .copy-ok { display: flex; align-items: center; gap: 4px; }
+.copy-ok svg { color: #43a047; }
 .li .chev { color: var(--text2); display: inline-flex; }
 .dialog .desc { margin: 8px 0 0; white-space: pre-line; }
 .dialog .sub { font-size: 14px; font-weight: 500; color: var(--text2); margin: 16px 0 0; }
