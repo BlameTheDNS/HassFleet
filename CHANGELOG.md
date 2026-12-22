@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+- Trends: a new card on the instance page with disk use, memory use and time online over 7 days, 30 days or a year. Move over a chart (or use the arrow keys) for the values, or show them as a table. Disk and memory need Home Assistant OS or Supervised; time online works everywhere. New `GET /api/instances/{id}/history?range=7d|30d|1y` (view rights).
+- Forecast: when the disk clearly filled up over the last two weeks, the card says when it reaches 90%, or when it is full once it is past that. It uses the median of the slopes between the days, so one large backup or clean-up does not decide it, and says nothing for a disk that goes up and down.
+- HassFleet keeps the history itself, in `/data/history.json`: per hour for a month and per day for a year, about 70 kB per instance. It is written every 15 minutes and when HassFleet stops. Time that HassFleet itself was off counts as not measured, not as offline. Removing an instance deletes its history; HassFleet's own backup includes it.
+- Weekly summary (Settings › Notifications, admins; off by default): on the day and time you choose. By e-mail a table with time online, updates, backup and what is worth knowing per instance, with what needs attention on top: offline, a disk that is or soon gets full, no recent backup, a damaged backup copy. Through Home Assistant only what needs attention. "Send now" sends it right away. When HassFleet was off at that time it is sent up to 12 hours late.
+- E-mails can have an HTML part next to plain text, and are sent as quoted-printable.
+- HassFleet saves its history when the container or app is stopped.
+- No changes to the connector; connectors on 0.9.x and 0.10.0 keep working.
+
 ## 0.10.0
 
 - Backup copies are checked. A new copy is read from start to end: the archive must be whole, `backup.json` readable, and everything it lists (Home Assistant, apps, folders) present. Parts that are not encrypted are unpacked in memory to check their checksum; for encrypted parts the length is compared with the one in their SecureTar header, since HassFleet does not have the backup key.

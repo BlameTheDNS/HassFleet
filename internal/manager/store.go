@@ -56,6 +56,7 @@ type Data struct {
 	PollSeconds   int             `json:"poll_seconds"`
 	BackupDays    int             `json:"backup_days"`
 	KeepCopies    int             `json:"keep_copies"`
+	TimeZone      string          `json:"time_zone,omitempty"`      // of the weekly summary and the days in the history
 	SelfBackupAt  *time.Time      `json:"self_backup_at,omitempty"` // when HassFleet's own backup was last downloaded
 	Notify        *NotifySettings `json:"notify,omitempty"`
 	Instances     []*Instance     `json:"instances"`

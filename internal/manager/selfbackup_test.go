@@ -51,6 +51,8 @@ func TestSelfBackupAndRestore(t *testing.T) {
 	runConnector(t, &connector.Connector{Key: key, Client: ha.New(fake.URL, hatest.Token), Mode: "app", StatePath: state, Version: "test"})
 	waitFor(t, "online", func() bool { return m.testView(app).Online })
 
+	m.history.addUpdates(direct, time.Now(), 7)
+
 	// The person needs a password and a second factor to download it.
 	hash, _ := bcrypt.GenerateFromPassword([]byte("my-own-password"), bcrypt.MinCost)
 	recovery := "ABCD-EFGH-JKMN"
@@ -132,6 +134,9 @@ func TestSelfBackupAndRestore(t *testing.T) {
 	}
 	if n.identity.Load().fingerprint != fp || !n.hasEvent("", "HassFleet restored from its own backup") || !n.hasEvent("Kantoor", "Instance added") {
 		t.Fatal("identity or activity not restored")
+	}
+	if d := openHistory(filepath.Join(n.cfg.DataDir, fileHistory)).get(direct).Days; len(d) != 1 || d[0].Updates != 7 || len(n.history.get(direct).Days) != 1 {
+		t.Fatal("history not restored")
 	}
 	waitFor(t, "direct instance online with the stored token", func() bool { v := n.testView(direct); return v.Online && v.Status != nil })
 

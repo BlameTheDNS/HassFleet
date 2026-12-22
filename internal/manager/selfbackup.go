@@ -42,11 +42,12 @@ const (
 
 // Files of the data folder, by the name they have there.
 const (
-	fileData   = "hassfleet.json"
-	fileKey    = "secret.key"
-	fileCert   = "control-cert.pem"
-	fileCertK  = "control-key.pem"
-	fileEvents = "events.json"
+	fileData    = "hassfleet.json"
+	fileKey     = "secret.key"
+	fileCert    = "control-cert.pem"
+	fileCertK   = "control-key.pem"
+	fileEvents  = "events.json"
+	fileHistory = "history.json"
 )
 
 // selfBackup is the content of the file.
@@ -142,6 +143,7 @@ func (m *Manager) makeSelfBackup() (*selfBackup, error) {
 	m.mu.Lock()
 	b.Files[fileEvents], _ = json.Marshal(m.events)
 	m.mu.Unlock()
+	b.Files[fileHistory] = m.history.dump()
 	return b, nil
 }
 
@@ -269,7 +271,7 @@ func (m *Manager) restore(b *selfBackup) error {
 	// The settings are written last: until then a restart finds a HassFleet
 	// that is not set up, and the restore can be done again.
 	err = m.store.replace(d, b.Files[fileKey], func() error {
-		for _, name := range []string{fileKey, fileCert, fileCertK, fileEvents} {
+		for _, name := range []string{fileKey, fileCert, fileCertK, fileEvents, fileHistory} {
 			if raw, ok := b.Files[name]; ok {
 				if err := writeFile(filepath.Join(m.cfg.DataDir, name), raw); err != nil {
 					return fmt.Errorf("HassFleet cannot write to its data folder: %s", plainPathErr(err))
@@ -285,6 +287,7 @@ func (m *Manager) restore(b *selfBackup) error {
 	m.mu.Lock()
 	m.events = events
 	m.mu.Unlock()
+	m.history.load(b.Files[fileHistory])
 	return nil
 }
 

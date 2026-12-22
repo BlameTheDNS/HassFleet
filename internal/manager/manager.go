@@ -171,6 +171,11 @@ type Manager struct {
 	cfg      Config
 	store    *Store
 	identity atomic.Pointer[identity]
+	history  *history
+
+	started     time.Time
+	lastSample  time.Time // when online time was last counted; watchOffline only
+	weeklyTried time.Time // when sending the weekly summary was last tried; watchOffline only
 
 	mu     sync.Mutex
 	live   map[string]*live
@@ -196,7 +201,8 @@ func New(cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{cfg: cfg, store: st, live: map[string]*live{}, sessions: newSessions()}
+	m := &Manager{cfg: cfg, store: st, live: map[string]*live{}, sessions: newSessions(), started: time.Now(),
+		history: openHistory(filepath.Join(cfg.DataDir, fileHistory))}
 	m.identity.Store(&identity{cert, fp})
 	if raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "events.json")); err == nil {
 		_ = json.Unmarshal(raw, &m.events)
@@ -220,6 +226,7 @@ func (m *Manager) Run() error {
 	go m.pollLoop()
 	go m.watchOffline()
 	go m.checkCopiesLoop()
+	go m.historyLoop()
 	log.Printf("control port %s, certificate fingerprint %s", m.cfg.ControlAddr, m.identity.Load().fingerprint)
 	return <-errc
 }
@@ -481,6 +488,10 @@ func (m *Manager) refresh(id string) {
 	}
 	backupDays := 7
 	m.store.View(func(d *Data) { backupDays = d.BackupDays })
+	now := time.Now().In(m.zone())
+	if err == nil && st != nil {
+		m.history.addStatus(id, now, st)
+	}
 	var events []Event
 	m.mu.Lock()
 	l := m.getLive(id)
@@ -517,6 +528,7 @@ func (m *Manager) refresh(id string) {
 		if done, ok, failed := l.updateProgress(st, time.Now()); done {
 			l.updating, l.updFrom, l.updChecks = time.Time{}, nil, 0
 			if len(ok) > 0 {
+				m.history.addUpdates(id, now, len(ok))
 				events = append(events, Event{Level: "info", Instance: in.Name, InstID: id, Text: "Updated: " + strings.Join(ok, ", "), Kind: kindUpdateDone})
 			}
 			if len(failed) > 0 {

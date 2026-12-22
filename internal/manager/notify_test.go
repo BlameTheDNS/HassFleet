@@ -141,7 +141,7 @@ func fakeSMTP(t *testing.T) (int, func() string) {
 func TestNotifyMail(t *testing.T) {
 	port, got := fakeSMTP(t)
 	n := NotifySettings{MailHost: "127.0.0.1", MailPort: port, MailSecurity: "none", MailFrom: "HassFleet <fleet@example.com>", MailTo: []string{"me@example.com"}}
-	if err := sendMail(n, "", "HassFleet · Thuis", "Offline for 5 minutes"); err != nil {
+	if err := sendMail(n, "", "HassFleet · Thuis", "Offline for 5 minutes", ""); err != nil {
 		t.Fatal(err)
 	}
 	s := got()

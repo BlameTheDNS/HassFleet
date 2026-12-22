@@ -29,6 +29,8 @@ services:
     ports:
       - "8080:8080"   # dashboard (keep on your LAN or behind a reverse proxy)
       - "7443:7443"   # connectors dial in here
+    environment:
+      - TZ=Europe/Amsterdam   # your time zone, for the days in Trends
     volumes:
       - ./hassfleet:/data
 ```
@@ -92,6 +94,20 @@ closely are sent as one message.
 - **E-mail:** through your own SMTP server, with STARTTLS or TLS. The
   password is stored encrypted.
 
+The **weekly summary** (off by default) tells you once a week, at the day and
+time you choose, what needs you: an instance that is offline, a disk that is
+or soon gets full, a backup that is missing or damaged. By e-mail you also get
+a table with time online, updates, backup and what is worth knowing for every
+instance; through Home Assistant only what needs you. **Send now** shows what
+it looks like.
+
+## Trends
+
+Every instance page shows disk use, memory use and time online over 7 days, 30
+days or a year, and when a disk that keeps filling up reaches 90%. HassFleet
+measures this itself from version 0.11.0 on and keeps it in
+`/data/history.json`: per hour for a month, per day for a year.
+
 ## What works where
 
 | | HA OS / Supervised | Container | Direct |
@@ -102,6 +118,8 @@ closely are sent as one message.
 | Backups, Back up now, copies | yes | yes (HA 2025.1+) | yes |
 | Disk use | yes | – | – |
 | Memory and processor use | connector app | – | – |
+| Trends: time online | yes | yes | yes |
+| Trends: disk and memory | connector app | – | – |
 | Devices not responding, low batteries, log | yes | yes | yes |
 
 ## Backups
@@ -134,7 +152,7 @@ the right length, so trying a restore now and then is still a good idea.
 ### HassFleet's own backup
 
 **Settings › Backups › HassFleet's own backup** downloads everything a new
-HassFleet needs to take over: instances, people, settings, activity and keys.
+HassFleet needs to take over: instances, people, settings, activity, history and keys.
 Backup copies are not included. The file is encrypted with a password you
 choose; without that password nobody can open it, you neither. Keep both
 somewhere else than on the machine HassFleet runs on.

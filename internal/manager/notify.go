@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/mail"
@@ -54,6 +55,8 @@ type NotifySettings struct {
 	MailPassword string   `json:"mail_password,omitempty"` // sealed
 	MailFrom     string   `json:"mail_from,omitempty"`
 	MailTo       []string `json:"mail_to,omitempty"`
+
+	Weekly *WeeklySettings `json:"weekly,omitempty"` // see weekly.go
 }
 
 func defaultNotify() *NotifySettings {
@@ -142,16 +145,24 @@ func composeNotify(list []Event) (string, string) {
 	return fmt.Sprintf("HassFleet · %d alerts", len(list)), strings.Join(lines, "\n")
 }
 
-// sendNotify sends to every enabled channel, or only to one ("ha", "mail").
+// message is what is sent. The mail gets mailText and mailHTML when set, and
+// body otherwise.
+type message struct{ title, body, mailText, mailHTML string }
+
 func (m *Manager) sendNotify(title, body, only string) map[string]error {
+	return m.sendMessage(message{title: title, body: body}, only)
+}
+
+// sendMessage sends to every enabled channel, or only to one ("ha", "mail").
+func (m *Manager) sendMessage(msg message, only string) map[string]error {
 	var n NotifySettings
 	m.store.View(func(d *Data) { n = *d.notify() })
 	out := map[string]error{}
 	if n.HAEnabled && (only == "" || only == "ha") {
-		out["ha"] = m.sendHA(n, title, body)
+		out["ha"] = m.sendHA(n, msg.title, msg.body)
 	}
 	if n.MailEnabled && (only == "" || only == "mail") {
-		out["mail"] = m.sendMail(n, title, body)
+		out["mail"] = m.sendMail(n, msg)
 	}
 	nt := &m.notifier
 	nt.mu.Lock()
@@ -232,7 +243,7 @@ func (m *Manager) notifyServices(id string) ([]string, error) {
 
 // ---- e-mail -------------------------------------------------------------------
 
-func (m *Manager) sendMail(n NotifySettings, subject, body string) error {
+func (m *Manager) sendMail(n NotifySettings, msg message) error {
 	if n.MailHost == "" || n.MailFrom == "" || len(n.MailTo) == 0 {
 		return errors.New("fill in the mail server, sender and at least one recipient")
 	}
@@ -243,10 +254,14 @@ func (m *Manager) sendMail(n NotifySettings, subject, body string) error {
 			return err
 		}
 	}
-	return sendMail(n, pass, subject, body+"\n\n--\nSent by HassFleet. Choose what is sent under Settings › Notifications.\n")
+	text := msg.body
+	if msg.mailText != "" {
+		text = msg.mailText
+	}
+	return sendMail(n, pass, msg.title, text+"\n\n--\nSent by HassFleet. Choose what is sent under Settings › Notifications.\n", msg.mailHTML)
 }
 
-func sendMail(n NotifySettings, pass, subject, body string) error {
+func sendMail(n NotifySettings, pass, subject, body, html string) error {
 	from, err := mail.ParseAddress(n.MailFrom)
 	if err != nil {
 		return fmt.Errorf("sender address: %v", err)
@@ -312,10 +327,7 @@ func sendMail(n NotifySettings, pass, subject, body string) error {
 		"Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n" +
 		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" +
 		"Message-ID: <" + randomToken(16) + "@hassfleet>\r\n" +
-		"MIME-Version: 1.0\r\n" +
-		"Content-Type: text/plain; charset=utf-8\r\n" +
-		"Content-Transfer-Encoding: 8bit\r\n\r\n" +
-		strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n")
+		"MIME-Version: 1.0\r\n" + mailBody(body, html)
 	if _, err := w.Write([]byte(msg)); err != nil {
 		return err
 	}
@@ -325,6 +337,27 @@ func sendMail(n NotifySettings, pass, subject, body string) error {
 	return c.Quit()
 }
 
+// mailBody returns the content headers and the content: plain text, or both
+// plain text and HTML.
+func mailBody(text, html string) string {
+	part := func(kind, s string) string {
+		var b strings.Builder
+		b.WriteString("Content-Type: " + kind + "; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		w := quotedprintable.NewWriter(&b)
+		_, _ = w.Write([]byte(strings.ReplaceAll(s, "\r\n", "\n")))
+		_ = w.Close()
+		return b.String()
+	}
+	if html == "" {
+		return part("text/plain", text)
+	}
+	sep := "hassfleet-" + randomToken(18)
+	return "Content-Type: multipart/alternative; boundary=\"" + sep + "\"\r\n\r\n" +
+		"--" + sep + "\r\n" + part("text/plain", text) +
+		"\r\n--" + sep + "\r\n" + part("text/html", html) +
+		"\r\n--" + sep + "--\r\n"
+}
+
 // ---- offline watch --------------------------------------------------------------
 
 // watchOffline notices instances that stay offline for the configured
@@ -332,7 +365,10 @@ func sendMail(n NotifySettings, pass, subject, body string) error {
 func (m *Manager) watchOffline() {
 	for {
 		time.Sleep(30 * time.Second)
-		m.checkOffline(time.Now())
+		now := time.Now()
+		m.checkOffline(now)
+		m.sampleOnline(now)
+		m.checkWeekly(now)
 	}
 }
 
@@ -352,10 +388,7 @@ func (m *Manager) checkOffline(now time.Time) {
 	m.mu.Lock()
 	for _, in := range list {
 		l := m.getLive(in.id)
-		online := l.sess != nil
-		if in.mode == "direct" {
-			online = !l.lastOK.IsZero() && l.lastError == ""
-		}
+		online := l.isOnline(in.mode)
 		switch {
 		case !l.restartAt.IsZero():
 			// Restarting: being away for a while is expected, and
@@ -414,6 +447,13 @@ type notifyView struct {
 	MailTo         []string             `json:"mail_to"`
 	LastError      map[string]string    `json:"last_error,omitempty"`
 	LastSent       map[string]time.Time `json:"last_sent,omitempty"`
+	Weekly         *weeklyView          `json:"weekly,omitempty"` // changed with PUT /api/notify/weekly
+}
+
+type weeklyView struct {
+	WeeklySettings
+	Next *time.Time `json:"next,omitempty"`
+	Zone string     `json:"zone"`
 }
 
 func (m *Manager) apiGetNotify(w http.ResponseWriter, r *http.Request) {
@@ -426,7 +466,16 @@ func (m *Manager) apiGetNotify(w http.ResponseWriter, r *http.Request) {
 		for _, k := range notifyKinds {
 			v.Kinds[k] = n.Kinds[k]
 		}
+		wk := n.Weekly
+		if wk == nil {
+			wk = defaultWeekly()
+		}
+		v.Weekly = &weeklyView{WeeklySettings: *wk, Zone: d.TimeZone}
 	})
+	if wk := v.Weekly; wk.On {
+		slot := lastSlot(time.Now().In(m.zone()), wk.Day, wk.Hour).AddDate(0, 0, 7)
+		wk.Next = &slot
+	}
 	nt := &m.notifier
 	nt.mu.Lock()
 	v.LastError, v.LastSent = map[string]string{}, map[string]time.Time{}

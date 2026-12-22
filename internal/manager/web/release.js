@@ -2,6 +2,15 @@
 // a test checks that the current version has one.
 const RELEASES = [
   {
+    version: "0.11.0",
+    notes: [
+      "Trends on every instance: disk, memory and how long it was online, over 7 days, 30 days or a year. When a disk keeps filling up you see when it gets to 90%. HassFleet starts measuring with this version, so the lines grow from today.",
+      "Weekly summary: once a week an e-mail with what needs you and one line per instance (online, updates, backup and what is worth knowing). Through Home Assistant you get a short version. Switch it on under Settings › Notifications; Send now shows you what it looks like.",
+      "The history is in HassFleet's own backup too.",
+      "Connectors do not need this update.",
+    ],
+  },
+  {
     version: "0.10.0",
     notes: [
       "HassFleet checks the backup copies it keeps: every new copy is read from start to end, and again every week. The Backups card shows Complete, or what is wrong, such as an app that is missing from it. A damaged copy sends a backup notification and never pushes out one that still works.",

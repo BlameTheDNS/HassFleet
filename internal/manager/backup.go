@@ -364,12 +364,8 @@ func canBackup(in Instance, l *live, kind string) string {
 	if !ha.ValidBackup(kind) {
 		return "unknown kind of backup"
 	}
-	online := l.sess != nil
-	if in.Mode == "direct" {
-		online = !l.lastOK.IsZero() && l.lastError == ""
-	}
 	switch {
-	case !online || l.status == nil:
+	case !l.isOnline(in.Mode) || l.status == nil:
 		return in.Name + " is offline"
 	case !l.status.Backup.Available:
 		return in.Name + " cannot make backups from HassFleet (Home Assistant 2025.1 or newer is needed)"

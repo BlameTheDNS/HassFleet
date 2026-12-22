@@ -12,6 +12,9 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
+	_ "time/tzdata" // time zones where the system has none
 
 	"github.com/BlameTheDNS/HassFleet/internal/manager"
 )
@@ -34,6 +37,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-stop
+		m.Close()
+		log.Print("stopped")
+		os.Exit(0)
+	}()
 	log.Printf("HassFleet %s starting", version)
 	log.Fatal(m.Run())
 }

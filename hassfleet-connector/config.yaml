@@ -1,5 +1,5 @@
 name: HassFleet Connector
-version: "0.10.0"
+version: "0.11.0"
 slug: hassfleet_connector
 description: Connects this Home Assistant to your HassFleet manager. Outbound only, no port forwarding.
 url: https://github.com/BlameTheDNS/HassFleet

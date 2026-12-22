@@ -322,7 +322,7 @@ select.select, .acc-row select { padding: 8px 12px; border: 0; border-bottom: 1p
 .check.nk { align-items: flex-start; padding: 8px 0; }
 .check.nk input { margin-top: 2px; flex: none; }
 .check.nk .t1 { display: block; }
-.check.nk .t2 { display: block; color: var(--secondary-text); font-size: 12px; margin-top: 2px; }
+.check.nk .t2 { display: block; color: var(--text2); font-size: 12px; margin-top: 2px; }
 #nt-form { display: flex; flex-direction: column; gap: 16px; }
 .nt-fields { margin-top: 8px; }
 .nt-fields.off { display: none; }
@@ -397,3 +397,44 @@ button.li.click:focus-visible { outline: 2px solid var(--primary); outline-offse
 .dialog .check { margin-top: 12px; }
 .dialog p.small { margin: 8px 0 0; }
 .dt td.nw { white-space: nowrap; }
+
+/* trends */
+.h2row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; padding: 12px 16px 4px; }
+.h2row h2 { margin: 0; font-size: 24px; font-weight: 400; line-height: 48px; letter-spacing: -0.012em; }
+.seg { display: inline-flex; border: 1px solid var(--divider); border-radius: 18px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--text2); font-size: 13px; font-weight: 500; height: 34px; padding: 0 14px; }
+.seg button:hover { background: var(--input-fill); }
+.seg button[aria-pressed=true] { background: var(--primary-tint); color: var(--primary-text-on); }
+.seg button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 18px; }
+.ct { padding: 8px 16px 12px; }
+.ct-h { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; margin-bottom: 6px; }
+.ct-h b { font-weight: 500; }
+.ct-h > span { color: var(--text2); }
+.plot { position: relative; border-radius: 4px; touch-action: pan-y; }
+.plot:focus { outline: none; }
+.plot:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.plot svg { display: block; width: 100%; }
+.plot text { font-size: 11px; fill: var(--text2); }
+.plot .grid { stroke: var(--divider); }
+.plot .limit { stroke: var(--error); }
+.plot text.limit-t { fill: var(--error-text); paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
+.plot path { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .fc { stroke-dasharray: .1 5; }
+.plot .dot { fill: var(--primary); stroke: var(--card); stroke-width: 2; }
+.plot .hv line { stroke: var(--text2); }
+.plot .hv[hidden] { display: none; }
+.tip { position: absolute; top: 0; z-index: 2; padding: 6px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--divider); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); font-size: 12px; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.tip b, .tip span { display: block; }
+.tip b { font-weight: 500; font-size: 14px; }
+.tip span { color: var(--text2); }
+.plot.bars { display: flex; gap: 2px; height: 28px; }
+.plot.bars .tip { top: 34px; }
+.plot.bars .b { flex: 1; min-width: 0; }
+.b { border-radius: 2px; background: var(--success); }
+.b.down { background: var(--error); }
+.b.none { background: var(--divider); }
+.plot .b.sel { box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--text2); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--text2); font-size: 12px; }
+.legend .b { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+.trend-table { max-height: 420px; overflow: auto; }
+.trend-table .dt th, .trend-table .dt td { height: 40px; padding-top: 4px; padding-bottom: 4px; }

@@ -13,6 +13,10 @@ app's data folder and included in Home Assistant backups. You can also
 download HassFleet's own backup under Settings › Backups, encrypted with a
 password you choose, and restore it on the first screen of a new HassFleet.
 
+HassFleet also keeps the history behind **Trends** there: disk use, memory
+use and time online per instance, per hour for a month and per day for a
+year.
+
 Backup copies of other instances (when you switch them on) are kept in
 `backups` in the same folder, so they are also part of this Home Assistant's
 own backups. Keep the number of copies low (Settings › Backups) if that

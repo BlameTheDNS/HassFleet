@@ -567,6 +567,7 @@ async function loadRouteData() {
   if (r === "settings" && S.settingsTab === "people") await loadUsers();
   if (r === "settings" && S.settingsTab === "notifications") await loadNotify();
   if (r === "activity" || r === "instance") S.events = await api("GET", "/api/events").catch(() => []);
+  if (r === "instance") await loadHistory(S.detailId);
   if (r === "instance" && isAdmin() && !S.settings) S.settings = await api("GET", "/api/settings").catch(() => null);
 }
 
@@ -1272,7 +1273,7 @@ function renderPage() {
   else if (r === "repairs") page.innerHTML = repairsPage();
   else if (r === "activity") page.innerHTML = activityPage();
   else if (r === "settings") page.innerHTML = settingsPage();
-  else if (r === "instance") page.innerHTML = instancePage();
+  else if (r === "instance") { page.innerHTML = instancePage(); drawTrends(); }
   const s = $("#fleet-search");
   if (s && document.activeElement !== s) { s.value = S.filter; }
 }
@@ -1546,10 +1547,185 @@ function instancePage() {
   return `<div class="content narrow">${restartBanner(i)}${backupBanner(i)}${hero}
     <div class="cards">${updatesCard(i)}${repairsCard(i)}</div>
     <div class="cards">${healthCard(i)}${backupsCard(i)}</div>
+    ${i.status || i.online ? `<div class="cards">${trendsCard(i)}</div>` : ""}
     <div class="cards">${logCard(i)}</div>
     <div class="cards">${systemCard(i)}${connectionCard(i)}</div>
     <div class="cards">${instanceActivityCard(i)}</div></div>`;
 }
+
+// ---- trends -------------------------------------------------------------------------
+
+const TREND_RANGES = [["7d", "7 days", 7], ["30d", "30 days", 30], ["1y", "1 year", 365]];
+const DAY = 86400;
+const DOWN_DAY = 300; // seconds offline before a day counts as one with an outage; a restart is shorter
+
+function trendRange() {
+  let r = null;
+  try { r = localStorage.getItem("hf-trend"); } catch (_) { /* not saved */ }
+  return TREND_RANGES.find((x) => x[0] === r) || TREND_RANGES[1];
+}
+
+async function loadHistory(id, poll = false) {
+  const range = trendRange()[0], key = `${id} ${range}`, old = S.history;
+  if (old && old.key === key && old.data && Date.now() - old.at < 60000) return;
+  try { S.history = { key, at: Date.now(), data: await api("GET", `/api/instances/${encodeURIComponent(id)}/history?range=${range}`, undefined, poll) }; }
+  catch (err) { if (!old || old.key !== key) S.history = { key, at: Date.now(), error: err.message }; }
+}
+
+const dayShort = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const dayLong = (d) => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const dayOf = (s) => new Date(s + "T12:00:00");
+const aboutDays = (n) => n <= 1 ? "a day" : n < 14 ? `${n} days` : `${Math.floor((n + 3) / 7)} weeks`;
+const onlinePct = (up, down) => up + down === 0 ? "–" : down === 0 ? "100%" : `${(Math.floor(up / (up + down) * 1000) / 10).toFixed(1)}%`;
+function hoursText(sec) {
+  const m = Math.max(1, Math.round(sec / 60));
+  if (m < 60) return `${m} min`;
+  if (m < 2880) return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  return `${Math.floor(m / 1440)} days`;
+}
+const barName = (b) => b.from === b.to ? dayLong(dayOf(b.from)) : `${dayShort(dayOf(b.from))} to ${dayShort(dayOf(b.to))}`;
+const barState = (b) => b.up + b.down === 0 ? "none" : b.down >= DOWN_DAY ? "down" : "up";
+const barText = (b) => b.up + b.down === 0 ? "Not measured" : b.down < 30 ? "Online" : `Offline ${hoursText(b.down)}`;
+
+function trendsCard(i) {
+  const range = trendRange();
+  const h = S.history && S.history.key === `${i.id} ${range[0]}` ? S.history : null;
+  const d = h && h.data;
+  const seg = `<div class="seg" role="group" aria-label="Period">${TREND_RANGES.map(([k, l]) => `<button data-a="trend" data-range="${k}" aria-pressed="${k === range[0]}">${l}</button>`).join("")}</div>`;
+  const card = (body, foot = "") => `<section class="card" id="trends"><div class="h2row"><h2>Trends</h2>${seg}</div>${body}${foot}</section>`;
+  if (!d) return card(`<div class="empty">${h && h.error ? esc(h.error) : "Loading…"}</div>`);
+  if (!d.since) return card(`<div class="empty">HassFleet measures from now on. The first numbers are here within a few minutes.</div>`);
+  const last = (k) => { const p = d.points.filter((x) => x[k] != null); return p.length ? p[p.length - 1][k] : null; };
+  const disk = last("disk"), mem = last("mem");
+  const row = (name, val, plot) => `<div class="ct"><div class="ct-h"><b>${name}</b><span>${val}</span></div>${plot}</div>`;
+  let body = "";
+  if (S.trendTable) body = trendTable(d);
+  else {
+    const plot = (k, label) => `<div class="plot" data-plot="${k}" tabindex="0" role="img" aria-label="${esc(label)}"></div>`;
+    if (disk !== null) {
+      const f = d.forecast, pct = Math.round(disk);
+      const soon = f ? `${f.limit === 100 ? "full" : `${f.limit}%`} in about ${aboutDays(f.days)}` : "";
+      body += row("Disk", `${pct}%${soon ? ` · <span class="${f.days <= 14 ? "warn-text" : ""}">${soon}</span>` : ""}`, plot("disk", `Disk use over ${range[1]}, now ${pct}%${soon ? `, ${soon}` : ""}`));
+    }
+    if (mem !== null) {
+      const lo = Math.round(d.mem_low), hi = Math.round(d.mem_high), pct = Math.round(mem);
+      const usual = d.mem_low == null ? "" : lo === hi ? ` · usually ${lo}%` : ` · usually ${lo} to ${hi}%`;
+      body += row("Memory", pct + "%" + usual, plot("mem", `Memory use over ${range[1]}, now ${pct}%${usual}`));
+    }
+    const kinds = new Set(d.online.map(barState));
+    const per = range[2] > 31 ? "in a week" : "in a day";
+    const legend = [["down", `Offline for 5 minutes or longer ${per}`], ["none", "Not measured"]].filter(([k]) => kinds.has(k)).map(([k, l]) => `<span><i class="b ${k}"></i>${l}</span>`).join("");
+    const val = onlinePct(d.up, d.down) + (d.down >= 30 ? ` · offline ${hoursText(d.down)}` : "");
+    body += row("Online", val, `<div class="plot bars" data-plot="online" tabindex="0" role="img" aria-label="${esc(`Online over ${range[1]}: ${val}`)}"></div>${legend ? `<div class="legend">${legend}</div>` : ""}`);
+  }
+  const notes = [];
+  if (d.since > d.from + DAY) notes.push(`Measured since ${dayShort(new Date(d.since * 1000))}`);
+  if (disk === null && mem === null) notes.push("disk and memory are only known on Home Assistant OS and Supervised");
+  const note = notes.join("; ");
+  return card(body, `<div class="card-actions"><span class="muted">${esc(note.charAt(0).toUpperCase() + note.slice(1))}</span><div class="right"><button class="btn plain" data-a="trend-table" aria-pressed="${!!S.trendTable}">${S.trendTable ? "Show charts" : "Show as table"}</button></div></div>`);
+}
+
+function trendTable(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const iso = (t) => { const x = new Date(t * 1000); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; };
+  const has = (k) => d.points.some((p) => p[k] != null);
+  const cols = [["disk", "Disk", (l) => l[l.length - 1]], ["mem", "Memory", (l) => l.reduce((a, b) => a + b, 0) / l.length]].filter(([k]) => has(k));
+  const rows = d.online.filter((b) => b.up + b.down > 0 || d.points.some((p) => iso(p.t) >= b.from && iso(p.t) <= b.to)).reverse().map((b) => {
+    const pts = d.points.filter((p) => iso(p.t) >= b.from && iso(p.t) <= b.to);
+    return `<tr><td class="nw">${esc(barName(b))}</td>${cols.map(([k, , f]) => { const l = pts.map((p) => p[k]).filter((v) => v != null); return `<td>${l.length ? `${Math.round(f(l))}%` : "–"}</td>`; }).join("")}<td>${onlinePct(b.up, b.down)}</td><td class="${b.down >= DOWN_DAY ? "err-text" : ""}">${b.down >= 30 ? hoursText(b.down) : "–"}</td></tr>`;
+  }).join("");
+  return `<div class="trend-table"><table class="dt"><thead><tr><th>${d.online[0].from === d.online[0].to ? "Day" : "Week"}</th>${cols.map((c) => `<th>${c[1]}</th>`).join("")}<th>Online</th><th>Offline</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// drawTrends fills the charts, at the width they have on the page.
+function drawTrends() {
+  const d = S.history && S.history.data;
+  if (d) document.querySelectorAll(".plot[data-plot]").forEach((el) => el.dataset.plot === "online" ? drawBars(el, d) : drawLine(el, el.dataset.plot, d));
+}
+
+function drawBars(el, d) {
+  el.innerHTML = d.online.map((b) => `<i class="b ${barState(b)}"></i>`).join("") + `<div class="tip" hidden></div>`;
+  const w = el.clientWidth / d.online.length;
+  el.hits = d.online.map((b, n) => ({ x: (n + .5) * w, html: `<b>${barText(b)}</b><span>${barName(b)}</span>` }));
+}
+
+function drawLine(el, key, d) {
+  const range = trendRange()[2], W = el.clientWidth, H = key === "disk" ? 164 : 116;
+  const L = 40, R = 12, T = 10, B = 24;
+  const pts = d.points.filter((p) => p[key] != null).map((p) => ({ t: p.t, v: p[key] }));
+  if (!pts.length || W < 80) return;
+  const f = key === "disk" ? d.forecast : null;
+  const end = d.to + (f ? Math.min(f.days, range * .3) * DAY : 0);
+  const X = (t) => L + (Math.max(t, d.from) - d.from) / (end - d.from) * (W - L - R);
+  const Y = (v) => T + (100 - Math.min(100, v)) / 100 * (H - T - B);
+  const n = (v) => v.toFixed(1);
+  // A longer time without measurements is a gap in the line.
+  const gap = range > 31 ? 4 * DAY : range > 7 ? 1.5 * DAY : DAY / 4;
+  let path = "";
+  pts.forEach((p, k) => { path += `${k && p.t - pts[k - 1].t <= gap ? "L" : "M"}${n(X(p.t))},${n(Y(p.v))}${pts[k + 1] && pts[k + 1].t - p.t <= gap ? "" : "h.01"}`; });
+  const grid = [0, 50, 100].map((v) => `<line class="grid" x1="${L}" x2="${W - R}" y1="${n(Y(v))}" y2="${n(Y(v))}"/><text x="${L - 8}" y="${n(Y(v) + 4)}" text-anchor="end">${v}%</text>`).join("");
+  let limit = "";
+  if (key === "disk") {
+    // The label is above the line, or below it where the disk is fuller.
+    const y = Y(DISK_FULL), above = !pts.some((p) => X(p.t) < L + 90 && p.v > DISK_FULL - 2);
+    limit = `<line class="limit" x1="${L}" x2="${W - R}" y1="${n(y)}" y2="${n(y)}"/><text class="limit-t" x="${L + 4}" y="${n(above ? y - 3 : y + 14)}">Alert at ${DISK_FULL}%</text>`;
+  }
+  const lastP = pts[pts.length - 1], now = d.to - lastP.t <= gap;
+  let more = "";
+  if (f && now) {
+    const days = Math.min((end - lastP.t) / DAY, (f.limit - lastP.v) / f.slope);
+    more = `<path class="fc" d="M${n(X(lastP.t))},${n(Y(lastP.v))}L${n(X(lastP.t + days * DAY))},${n(Y(lastP.v + days * f.slope))}"/>`;
+  }
+  const lab = (t) => dayShort(new Date(t * 1000));
+  const mid = (d.from + d.to) / 2;
+  el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${grid}${limit}
+    <text x="${L}" y="${H - 5}">${lab(d.from)}</text><text x="${n(X(mid))}" y="${H - 5}" text-anchor="middle">${lab(mid)}</text><text x="${n(X(d.to))}" y="${H - 5}" text-anchor="${end > d.to + range * .05 * DAY ? "middle" : "end"}">Today</text>
+    ${more}<path class="ln" d="${path}"/>${now ? `<circle class="dot" cx="${n(X(lastP.t))}" cy="${n(Y(lastP.v))}" r="4"/>` : ""}
+    <g class="hv" hidden><line y1="${T}" y2="${H - B}"/><circle class="dot" r="5"/></g></svg><div class="tip" hidden></div>`;
+  const when = (t) => { const x = new Date(t * 1000); return range > 31 ? dayLong(x) : `${dayLong(x)}, ${x.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`; };
+  el.hits = pts.map((p) => ({ x: X(p.t), y: Y(p.v), html: `<b>${p.v.toFixed(1)}%</b><span>${when(p.t)}</span>` }));
+}
+
+// showTip shows the value nearest to the pointer, or none for null.
+function showTip(el, k) {
+  const tip = $(".tip", el), hv = $(".hv", el), hit = k === null ? null : el.hits[k];
+  el.hit = hit ? k : null;
+  if (!tip) return;
+  tip.hidden = !hit;
+  el.classList.toggle("on", !!hit);
+  el.querySelectorAll(".b").forEach((b, n) => b.classList.toggle("sel", n === el.hit));
+  if (hv) hv.toggleAttribute("hidden", !hit);
+  if (!hit) return;
+  tip.innerHTML = hit.html;
+  const w = tip.offsetWidth;
+  tip.style.left = `${Math.max(0, Math.min(el.clientWidth - w, hit.x > el.clientWidth / 2 ? hit.x - w - 12 : hit.x + 12))}px`;
+  if (hv) {
+    $("line", hv).setAttribute("x1", hit.x); $("line", hv).setAttribute("x2", hit.x);
+    $("circle", hv).setAttribute("cx", hit.x); $("circle", hv).setAttribute("cy", hit.y);
+  }
+}
+const plotAt = (e) => e.target.closest ? e.target.closest(".plot") : null;
+document.addEventListener("pointermove", (e) => {
+  const el = plotAt(e);
+  document.querySelectorAll(".plot.on").forEach((p) => { if (p !== el && p !== document.activeElement) showTip(p, null); });
+  if (!el || !el.hits) return;
+  const x = e.clientX - el.getBoundingClientRect().left;
+  let best = 0;
+  el.hits.forEach((h, k) => { if (Math.abs(h.x - x) < Math.abs(el.hits[best].x - x)) best = k; });
+  showTip(el, best);
+});
+document.addEventListener("focusout", (e) => { const el = plotAt(e); if (el && el.hits) showTip(el, null); });
+document.addEventListener("keydown", (e) => {
+  const el = plotAt(e);
+  if (!el || !el.hits) return;
+  const top = el.hits.length - 1, cur = el.hit == null ? top + 1 : el.hit;
+  const to = { ArrowLeft: Math.max(0, cur - 1), ArrowRight: Math.min(top, cur + 1), Home: 0, End: top, Escape: null }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  showTip(el, to);
+});
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawTrends, 100); });
 
 function kvCard(title, rows, foot) {
   const body = rows.filter((r) => r && r[1] !== "" && r[1] != null).map(([k, v]) => `<div class="k">${k}</div><div>${v}</div>`).join("");
@@ -1738,6 +1914,36 @@ const NOTIFY_KINDS = [
   ["security", "Sign-in problems and account changes", "Failed sign-ins, new passkeys, password, people and rights."],
 ];
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function weeklyCard(n) {
+  const w = n.weekly, saved = (S.notify || {}).weekly || {};
+  if (!w) return "";
+  const channel = n.ha_enabled || n.mail_enabled;
+  const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
+  const next = saved.on && saved.next && channel ? new Date(saved.next) : null;
+  return `<section class="card"><h2>Weekly summary</h2><div class="card-content">
+      <label class="check nk"><input type="checkbox" id="nwk" ${w.on ? "checked" : ""}><span><span class="t1">Send a summary every week</span></span></label>
+      <div class="nt-fields ${w.on ? "" : "off"}"><div class="row2">
+        <div class="field grow"><label for="nwd">Day</label><select id="nwd" class="select">${opts([1, 2, 3, 4, 5, 6, 0].map((d) => [d, WEEKDAYS[d]]), w.day)}</select></div>
+        <div class="field grow"><label for="nwh">Time</label><select id="nwh" class="select">${opts([...Array(24).keys()].map((h) => [h, `${String(h).padStart(2, "0")}:00`]), w.hour)}</select></div>
+      </div></div>
+      <p class="muted" style="margin:0">By e-mail you get the full table. Through Home Assistant you get a short version with only what needs you.</p>
+      ${w.on && !channel ? `<p class="warn-text" style="margin:8px 0 0">Switch on Home Assistant or e-mail above, or it goes nowhere.</p>` : ""}
+    </div><div class="card-actions"><span class="muted">${next ? `Next one ${WEEKDAYS[next.getDay()]} ${dayShort(next)}, ${next.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : ""}</span><div class="right"><button class="btn plain" type="button" data-nt="weekly" ${channel ? "" : "disabled"}>Send now</button></div></div></section>`;
+}
+
+async function sendWeekly() {
+  try {
+    await saveNotify(true);
+    toast("Sending the summary…");
+    await api("POST", "/api/notify/weekly");
+    toast("Summary sent");
+  } catch (err) { toast(err.message); }
+  S.notify = await api("GET", "/api/notify").catch(() => S.notify);
+  renderPage();
+}
+
 async function loadNotify() {
   S.notify = await api("GET", "/api/notify").catch(() => null);
   S.notifyDraft = null;
@@ -1768,6 +1974,7 @@ function readNotifyForm() {
     mail_user: v("nmu"), mail_password: $("#nmw", f).value, has_password: (S.notify || {}).has_password,
     mail_from: v("nmf"), mail_to: v("nmt").split(/[,;\s]+/).filter(Boolean),
     last_error: (S.notify || {}).last_error, last_sent: (S.notify || {}).last_sent,
+    weekly: $("#nwk", f) ? { on: $("#nwk", f).checked, day: +v("nwd"), hour: +v("nwh") } : undefined,
   };
 }
 
@@ -1831,6 +2038,8 @@ function notifySettings() {
       </div>
     </div><div class="card-actions"><span></span><div class="right"><button class="btn plain" type="button" data-nt="test-mail" ${n.mail_enabled ? "" : "disabled"}>Send test</button></div></div></section>
 
+    ${weeklyCard(n)}
+
     <div class="form-end"><button class="btn filled" type="submit">Save</button></div>
   </form></div>`;
 }
@@ -1838,8 +2047,10 @@ function notifySettings() {
 async function saveNotify(quiet = false) {
   const v = readNotifyForm();
   const body = { ...v };
-  delete body.has_password; delete body.last_error; delete body.last_sent;
+  delete body.has_password; delete body.last_error; delete body.last_sent; delete body.weekly;
   await api("PUT", "/api/notify", body);
+  // The time is in the time zone of this browser; the mail links to this address.
+  if (v.weekly) await api("PUT", "/api/notify/weekly", { ...v.weekly, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, url: location.origin });
   await loadNotify();
   if (!quiet) toast("Notifications saved");
 }
@@ -2305,6 +2516,7 @@ async function refreshAll(poll = false) {
   try {
     await loadInstances(poll);
     if (route() === "activity" || route() === "instance") S.events = await api("GET", "/api/events", undefined, poll);
+    if (route() === "instance") await loadHistory(S.detailId, poll);
   } catch (_) { /* shown on next render */ }
   if (!S.me || !S.me.logged_in || !S.me.setup_done || $("#dialog")) return;
   if ($(".shell")) {
@@ -2357,6 +2569,14 @@ document.addEventListener("click", async (e) => {
       if (S.selected !== id) { S.selected = id; renderPage(); }
       break;
     }
+    case "trend": {
+      try { localStorage.setItem("hf-trend", el.dataset.range); } catch (_) { /* not saved */ }
+      await loadHistory(S.detailId);
+      renderPage();
+      $(`[data-a=trend][data-range="${el.dataset.range}"]`)?.focus();
+      break;
+    }
+    case "trend-table": S.trendTable = !S.trendTable; renderPage(); $("[data-a=trend-table]")?.focus(); break;
     case "backup-toggle": S.backupFirst = !S.backupFirst; renderPage(); break;
     case "whats-new": showWhatsNew(true); break;
     case "check-all": {
@@ -2535,7 +2755,8 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-nt]");
-  if (b) testNotify(b.dataset.nt === "test-ha" ? "ha" : "mail");
+  if (b && b.dataset.nt === "weekly") sendWeekly();
+  else if (b) testNotify(b.dataset.nt === "test-ha" ? "ha" : "mail");
 });
 document.addEventListener("change", (e) => {
   if (e.target.closest("#nt-form")) {
@@ -2544,7 +2765,7 @@ document.addEventListener("change", (e) => {
       S.notifyDraft.ha_service = "";
       if (e.target.value) loadNotifyServices(e.target.value); else renderPage();
     }
-    if (["nha", "nml"].includes(e.target.id)) renderPage();
+    if (["nha", "nml", "nwk"].includes(e.target.id)) renderPage();
   }
   if (e.target.name === "theme") setTheme(e.target.value);
 });
@@ -2554,7 +2775,7 @@ document.addEventListener("change", (e) => {
 let lastPoll = Date.now();
 setInterval(() => {
   if (document.hidden || !S.me || !S.me.logged_in || !S.me.setup_done) return;
-  if ($("#dialog") || $(".popmenu") || document.activeElement?.closest("form")) return;
+  if ($("#dialog") || $(".popmenu") || $(".plot.on") || document.activeElement?.closest("form")) return;
   if (Date.now() - lastPoll < 15000 && !S.instances.some((i) => i.restarting || i.backing_up || i.copying)) return;
   lastPoll = Date.now();
   refreshAll(true);
